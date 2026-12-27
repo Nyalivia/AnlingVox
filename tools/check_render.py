@@ -14,8 +14,8 @@ import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from uta.dsp import midi_to_name, read_wav, rms  # noqa: E402
-from uta.score import song_from_file  # noqa: E402
+from anlingvox.dsp import midi_to_name, read_wav, rms  # noqa: E402
+from anlingvox.score import song_from_file  # noqa: E402
 
 
 def f0_est(seg, sr, fmin=110.0, fmax=1100.0):

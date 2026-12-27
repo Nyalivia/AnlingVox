@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""把主旋律 MIDI + 歌词拼音文件转成 uta 乐谱文本。
+"""把主旋律 MIDI + 歌词拼音文件转成 AnlingVox 乐谱文本。
 
 用法：
     python tools/midi_to_score.py "演示歌曲/群星下的游荡者 MIDI人声.mid" \
         scores/群星下的游荡者.lyrics.txt scores/群星下的游荡者.txt
 
-（如果只是想出成品，直接用 `python -m uta sing 歌曲.mid -l 歌词.txt -a 伴奏.wav` 即可。）
+（如果只是想出成品，直接用 `python -m anlingvox sing 歌曲.mid -l 歌词.txt -a 伴奏.wav` 即可。）
 """
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from uta import midi as midi_mod  # noqa: E402
-from uta.cli import load_lyrics_file  # noqa: E402
+from anlingvox import midi as midi_mod  # noqa: E402
+from anlingvox.cli import load_lyrics_file  # noqa: E402
 
 
 def main():

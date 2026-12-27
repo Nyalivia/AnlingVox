@@ -1,4 +1,4 @@
-# 虚拟歌姬合成器（项目代号 uta-lite）项目计划
+# AnlingVox（安陵声库）项目计划
 
 > 目标：用「预录采样 + 拼接 + 后期算法」的方式，做出一个能按乐谱唱出歌词的虚拟歌姬。
 > 只依赖 numpy + scipy，运行在 `/workspace/venv`。
@@ -107,7 +107,7 @@ R/1
 ├── PLAN.md               # 本文件
 ├── README.md             # 使用说明（完成后写）
 ├── requirements.txt      # numpy, scipy
-├── uta/
+├── anlingvox/
 │   ├── __init__.py
 │   ├── dsp.py            # biquad/滤波器/包络/重采样/合成 IR
 │   ├── psola.py          # TD-PSOLA、自相关基频检测
@@ -116,7 +116,7 @@ R/1
 │   ├── score.py          # 乐谱解析
 │   ├── singer.py         # 音符渲染、音高曲线、拼接
 │   ├── post.py           # 后期处理链
-│   └── cli.py            # 命令行入口 (python -m uta ...)
+│   └── cli.py            # 命令行入口 (python -m anlingvox ...)
 ├── scores/demo.txt       # 示例乐谱（原创旋律）
 ├── voicebank/            # build-voicebank 的输出：wav/ + manifest.json
 ├── tools/                # 辅助脚本（可选）
@@ -126,10 +126,10 @@ R/1
 ## 8. 命令行接口（计划）
 
 ```bash
-python -m uta build-voicebank                          # 生成内置声库
-python -m uta import-voicebank <dir>                   # 导入自录音采样
-python -m uta info                                     # 查看声库内容
-python -m uta render scores/demo.txt -o out/demo.wav \
+python -m anlingvox build-voicebank                          # 生成内置声库
+python -m anlingvox import-voicebank <dir>                   # 导入自录音采样
+python -m anlingvox info                                     # 查看声库内容
+python -m anlingvox render scores/demo.txt -o out/demo.wav \
     --tempo 120 --vibrato 0.4 --formant-shift 1.05 \
     --reverb 0.25 --chorus 0.2 --drive 1.5
 ```
@@ -221,8 +221,8 @@ python -m uta render scores/demo.txt -o out/demo.wav \
 
 ### v0.1.1 开箱即用改造（同日）
 
-- 新增 `python -m uta sing <mid|txt> [-l 歌词] [-a 伴奏] [-o 输出]`：MIDI→乐谱自动转写（歌词可来自 MIDI 内嵌
+- 新增 `python -m anlingvox sing <mid|txt> [-l 歌词] [-a 伴奏] [-o 输出]`：MIDI→乐谱自动转写（歌词可来自 MIDI 内嵌
   lyric meta 事件，也支持 `拼音 | 汉字` 或纯拼音歌词文件）、声库缺失时自动生成、自动后期与混音。
-- MIDI 读取抽到 `uta/midi.py`（tempo/ppq/音符/内嵌歌词/单声部化）；`tools/midi_to_score.py` 改为复用。
+- MIDI 读取抽到 `anlingvox/midi.py`（tempo/ppq/音符/内嵌歌词/单声部化）；`tools/midi_to_score.py` 改为复用。
 - 新歌验证：《小星星》全新 42 音符 MIDI（内嵌拼音 lyric 事件，120 BPM）一条命令 0.4 s 出结果，
   自检 42/42 在 ±50 音分内（中位 11.0 音分，95.2% 在 ±25 音分内）；另验证了声库缺失时自动生成（8.4 s）。

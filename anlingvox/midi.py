@@ -1,4 +1,4 @@
-"""最小 MIDI（SMF 0/1）读取工具：tempo、ppq、单声部音符、内嵌歌词事件，以及生成 uta 乐谱文本。"""
+"""最小 MIDI（SMF 0/1）读取工具：tempo、ppq、单声部音符、内嵌歌词事件，以及生成 AnlingVox 乐谱文本。"""
 from __future__ import annotations
 
 import struct
@@ -149,7 +149,7 @@ def monophonic(notes):
 # 生成乐谱文本
 # ----------------------------------------------------------------------------
 def build_score(ppq, tempo, notes, syllables, comment=None):
-    """音符 + 歌词 → uta 乐谱文本。syllables: [(pinyin, 显示文字或 None), ...]"""
+    """音符 + 歌词 → AnlingVox 乐谱文本。syllables: [(pinyin, 显示文字或 None), ...]"""
     if len(notes) != len(syllables):
         raise ValueError(f"音符 {len(notes)} 个 != 歌词 {len(syllables)} 个音节")
     lines = []

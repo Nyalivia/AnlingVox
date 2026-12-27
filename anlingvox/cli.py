@@ -1,4 +1,4 @@
-"""命令行入口：python -m uta <build-voicebank|info|render|sing> ..."""
+"""命令行入口：python -m anlingvox <build-voicebank|info|render|sing> ..."""
 from __future__ import annotations
 
 import argparse
@@ -40,7 +40,7 @@ def _ensure_voicebank(path: str, quiet: bool = False, f0: float = DEFAULT_F0):
     if os.path.exists(os.path.join(path, "manifest.json")):
         return
     if not quiet:
-        print(f"[uta] 没找到声库 {path}/，自动生成内置声库…")
+        print(f"[AnlingVox] 没找到声库 {path}/，自动生成内置声库…")
     build_voicebank(path, f0=f0)
 
 
@@ -96,7 +96,7 @@ def _run_render(text: str, args, out_path: str):
     n_notes = sum(1 for n in song.notes if not n.rest)
     _ensure_voicebank(args.voicebank)
     vb = Voicebank(args.voicebank)
-    print(f"[uta] {n_notes} 音符, {song.total:.2f} s, tempo={song.tempo:g}, 声库 {args.voicebank} (f0={vb.f0:.1f} Hz)")
+    print(f"[AnlingVox] {n_notes} 音符, {song.total:.2f} s, tempo={song.tempo:g}, 声库 {args.voicebank} (f0={vb.f0:.1f} Hz)")
 
     sp = SingParams(sr=vb.sr, vib_depth=args.vibrato)
     mono = render_song(song.notes, vb, sp, total_dur=song.total)
@@ -115,23 +115,23 @@ def _run_render(text: str, args, out_path: str):
         stem = stem[:-4]
     vocal_path = args.vocal_stem or os.path.join(out_dir, stem + "_vocal.wav")
     write_wav(vocal_path, st, vb.sr, bits=16)
-    print(f"[uta] 人声轨 → {vocal_path}")
+    print(f"[AnlingVox] 人声轨 → {vocal_path}")
 
     if args.accompaniment:
         acc, acc_sr = read_wav(args.accompaniment)
         mix = mix_with_accompaniment(st, vb.sr, acc, acc_sr, vocal_gain_db=args.vocal_gain_db,
                                      acc_gain_db=args.acc_gain_db, master_drive_db=args.master_drive_db)
         write_wav(out_path, mix, vb.sr, bits=16)
-        print(f"[uta] 混音 → {out_path}  ({len(mix)/vb.sr:.2f} s, "
+        print(f"[AnlingVox] 混音 → {out_path}  ({len(mix)/vb.sr:.2f} s, "
               f"peak={20*np.log10(np.abs(mix).max()+1e-12):.2f} dBFS)")
     else:
         write_wav(out_path, st, vb.sr, bits=16)
-        print(f"[uta] 输出 → {out_path}  (peak={20*np.log10(np.abs(st).max()+1e-12):.2f} dBFS)")
-    print(f"[uta] 完成，用时 {time.time()-t0:.1f}s")
+        print(f"[AnlingVox] 输出 → {out_path}  (peak={20*np.log10(np.abs(st).max()+1e-12):.2f} dBFS)")
+    print(f"[AnlingVox] 完成，用时 {time.time()-t0:.1f}s")
 
 
 def cmd_render(args):
-    """渲染 uta 乐谱文本（.txt）。"""
+    """渲染 AnlingVox 乐谱文本（.txt）。"""
     with open(args.score, "r", encoding="utf-8") as fh:
         text = fh.read()
     if args.tempo:
@@ -152,7 +152,7 @@ def cmd_sing(args):
             tempo = args.tempo
         if len(midi_mod.monophonic(notes)) != len(notes) or any(
                 notes[i + 1][0] < notes[i][1] for i in range(len(notes) - 1)):
-            print(f"[uta] 检测到多声部/重叠音符，按单声部旋律处理（{len(notes)} → {len(midi_mod.monophonic(notes))} 个音符）")
+            print(f"[AnlingVox] 检测到多声部/重叠音符，按单声部旋律处理（{len(notes)} → {len(midi_mod.monophonic(notes))} 个音符）")
             notes = midi_mod.monophonic(notes)
         if args.lyrics:
             syllables = load_lyrics_file(args.lyrics)
@@ -168,7 +168,7 @@ def cmd_sing(args):
             os.makedirs(os.path.dirname(args.save_score) or ".", exist_ok=True)
             with open(args.save_score, "w", encoding="utf-8") as fh:
                 fh.write(text)
-            print(f"[uta] 转写的乐谱 → {args.save_score}")
+            print(f"[AnlingVox] 转写的乐谱 → {args.save_score}")
     elif ext == ".txt":
         with open(inp, "r", encoding="utf-8") as fh:
             text = fh.read()
@@ -205,7 +205,7 @@ def _add_render_opts(p):
 
 
 def build_parser():
-    ap = argparse.ArgumentParser(prog="uta", description="uta-lite 拼接式虚拟歌姬合成器")
+    ap = argparse.ArgumentParser(prog="anlingvox", description="AnlingVox（安陵声库）— 拼接式虚拟歌姬合成器（预录采样 + 拼接 + 后期处理链）")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     b = sub.add_parser("build-voicebank", help="用内置共振峰合成器生成声库")
@@ -218,14 +218,14 @@ def build_parser():
     i.add_argument("--quiet", action="store_true")
     i.set_defaults(func=cmd_info)
 
-    r = sub.add_parser("render", help="渲染 uta 乐谱文本（.txt）")
+    r = sub.add_parser("render", help="渲染 AnlingVox 乐谱文本（.txt）")
     r.add_argument("score")
     r.add_argument("-o", "--out", default=None, help="输出 wav（默认 out/<乐谱名>.wav）")
     _add_render_opts(r)
     r.set_defaults(func=cmd_render)
 
     s = sub.add_parser("sing", help="一条命令出成品：MIDI（或乐谱）+ 歌词 + 伴奏 → 混音 wav")
-    s.add_argument("input", help="主旋律 .mid / .midi，或 uta 乐谱 .txt")
+    s.add_argument("input", help="主旋律 .mid / .midi，或 AnlingVox 乐谱 .txt")
     s.add_argument("-l", "--lyrics", default=None, help="歌词文件（每行 `拼音 | 汉字` 或一行拼音）；MIDI 内嵌歌词时可不给")
     s.add_argument("-o", "--out", default=None, help="输出 wav（默认 out/<名字>_mix.wav 或 out/<名字>.wav）")
     s.add_argument("--save-score", default=None, help="把自动转写的乐谱也存一份到这个路径")
