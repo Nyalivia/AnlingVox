@@ -55,7 +55,7 @@ def _ensure_voicebank(path: str, quiet: bool = False, f0: float = DEFAULT_F0):
         if manifest.get("signature") != spec_signature(bank_f0, bank_breath):
             if not quiet:
                 print(f"[AnlingVox] 声库 {path}/ 是旧版合成器生成的（参数已更新），自动重建…")
-            build_voicebank(path, f0=bank_f0)
+            build_voicebank(path, f0=bank_f0, breath_db=bank_breath)
 
 
 # ----------------------------------------------------------------------------

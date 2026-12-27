@@ -219,6 +219,12 @@ python -m anlingvox render scores/demo.txt -o out/demo.wav \
 - 混音：218.67 s 立体声，峰值 −1.0 dBFS，RMS −9.4 dBFS（原混音 −6.8 dBFS）；三等分频段能量与原混音相差 ≤ 1.2 dB。
 - 全流程（声库已生成后）约 5 秒。
 
+### v0.2.6 小修：自动重建声库时保留 breath_db（同日）
+
+- 现象：`--voicebank out/voicebank_nobreath` 的声库在 v0.2.5 参数签名变化后被自动重建，但 `_ensure_voicebank` 重建时只传了 `f0`、
+  没传 `breath_db` → 无气声声库（−100 dB）被重建成了默认 −36 dB。
+- 修复：重建时传 `breath_db=bank_breath`；`out/voicebank_nobreath` 已按 −100 dB 重建并重渲 `_nobreath` 两个文件。
+
 ### v0.2.5 修齿音“呲呲”（报告复现 → 去齿音 + 柔和包络 + 噪声变体，同日）
 
 用户提供外部分析报告：276 段与音节绑定的高频突发（6–20 kHz），1 ms 峰值 −10.5…−16 dBFS（与整曲人声 rms −16.4 dBFS 同量级），
