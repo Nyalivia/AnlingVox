@@ -67,7 +67,8 @@ def make_time_map(dur: float, length: float, loop_start: float, loop_end: float)
             if len(rest):
                 if rem > 1e-6:
                     # 最后一个不完整的循环：从 loop_end-rem 线性走到 loop_end
-                    uu[~full] = (loop_end - rem) + rest
+                    rel = rest - m_full * loop_len   # rest 是相对 head 的偏移，先减掉前面的整数个循环
+                    uu[~full] = (loop_end - rem) + rel
                 else:
                     uu[~full] = loop_end
             out[m_nuc] = uu
