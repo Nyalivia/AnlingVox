@@ -79,12 +79,13 @@ R/1
 
 ## 声库
 
-`python -m anlingvox build-voicebank [--f0 392] [--out voicebank]`
+`python -m anlingvox build-voicebank [--f0 392] [--breath-db -36] [--out voicebank]`
 
 - **37 个韵母**：`a o e i u v er ii ai ei ao ou an en ang eng ong ia ie iao iu ian in iang ing iong ua uo uai ui uan un uang ueng ve van vn`
   （`v` = ü，`ii` = 舌尖元音）。复韵母用一组元音目标按时间滑动（时变级联共振峰），带入声门脉冲源 + 气声，整段合成一个采样；每个采样带一个稳态循环区（整数个周期，循环无缝）。
 - **21 个声母**：`b p m f d t n l g k h j q x zh ch sh r z c s`。塞音/塞擦音/擦音用带通噪声 + 爆破/送气包络区分不送气/送气；`m n l r` 是浊辅音，用共振峰合成。
 - 所有采样按同一个基频合成（默认 G4 = 392 Hz），`manifest.json` 记录 `f0 / dur / loop_start / loop_end / voiced`。
+- 元音里的**气声**（呼吸噪声层）：白噪声经同一套共振峰后，再做 4 阶 3.5 kHz 低通整形（让气声集中在元音音色附近、高频滚降），电平由 `--breath-db` 控制（默认 −36 dB 相对发出声；−50 几乎无气声，−30 更沙哑）。
 - **换成自己的录音**：只要 wav 和 manifest 结构一致（`finals/<韵母>.wav`、`initials/<声母>.wav`），改 `manifest.json` 里对应的 `f0` / 循环区间即可，合成器只读 manifest；并在 manifest 里写 `"source": "custom"`，防止内置声库的参数签名检查把它当成旧版内置声库自动重建。
 - **参数签名**：内置声库的 manifest 记有生成参数签名（`signature`），合成器参数更新后旧声库会被自动识别并重建。
 

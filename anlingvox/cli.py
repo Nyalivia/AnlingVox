@@ -14,7 +14,7 @@ from .dsp import SR, normalize_peak, read_wav, rms, write_wav
 from .post import PostParams, mix_with_accompaniment, post_chain
 from .score import parse_score
 from .singer import SingParams, render_song
-from .voicebank import DEFAULT_F0, Voicebank, build_voicebank, spec_signature
+from .voicebank import BREATH_NOISE_DB, DEFAULT_F0, Voicebank, build_voicebank, spec_signature
 
 DEFAULT_VOICEBANK = "voicebank"
 DEFAULT_OUTDIR = "out"
@@ -26,9 +26,9 @@ _CJK = re.compile(r"[\u3400-\u9fff]")
 # ----------------------------------------------------------------------------
 def cmd_build_voicebank(args):
     t0 = time.time()
-    m = build_voicebank(args.out, f0=args.f0)
+    m = build_voicebank(args.out, f0=args.f0, breath_db=args.breath_db)
     print(f"声库已生成：{args.out}/  (finals={len(m['finals'])}, initials={len(m['initials'])}, "
-          f"f0={m['f0']} Hz, {time.time()-t0:.1f}s)")
+          f"f0={m['f0']} Hz, 气声={m['breath_db']:g} dB, {time.time()-t0:.1f}s)")
 
 
 def cmd_info(args):
@@ -51,7 +51,8 @@ def _ensure_voicebank(path: str, quiet: bool = False, f0: float = DEFAULT_F0):
         return
     if manifest.get("source", "builtin") == "builtin":   # 自己的录音声库请在 manifest 里写 "source": "custom"
         bank_f0 = float(manifest.get("f0", f0))
-        if manifest.get("signature") != spec_signature(bank_f0):
+        bank_breath = float(manifest.get("breath_db", BREATH_NOISE_DB))
+        if manifest.get("signature") != spec_signature(bank_f0, bank_breath):
             if not quiet:
                 print(f"[AnlingVox] 声库 {path}/ 是旧版合成器生成的（参数已更新），自动重建…")
             build_voicebank(path, f0=bank_f0)
@@ -224,6 +225,8 @@ def build_parser():
     b = sub.add_parser("build-voicebank", help="用内置共振峰合成器生成声库")
     b.add_argument("--out", default=DEFAULT_VOICEBANK)
     b.add_argument("--f0", type=float, default=DEFAULT_F0, help="声库基频 Hz（默认 G4=392）")
+    b.add_argument("--breath-db", type=float, default=BREATH_NOISE_DB,
+                   help=f"元音里混入的气声电平 dB（相对发出声，默认 {BREATH_NOISE_DB:g}；越小越干净，-50 几乎无气声）")
     b.set_defaults(func=cmd_build_voicebank)
 
     i = sub.add_parser("info", help="查看声库内容")

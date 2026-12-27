@@ -184,7 +184,7 @@ def _cascade(x: np.ndarray, F: np.ndarray, BW: np.ndarray, sr: int = SR, block: 
     return y
 
 
-def synth_final(name: str, parts, f0: float = DEFAULT_F0, sr: int = SR):
+def synth_final(name: str, parts, f0: float = DEFAULT_F0, sr: int = SR, breath_db: float = BREATH_NOISE_DB):
     """合成一个韵母样本，返回 (波形, loop_start 秒, loop_end 秒)。"""
     total = sum(d for _, d in parts)
     n = int(round(total * sr))
@@ -195,7 +195,12 @@ def synth_final(name: str, parts, f0: float = DEFAULT_F0, sr: int = SR):
     voiced = np.diff(voiced, prepend=voiced[0])          # 唇辐射（+6 dB/oct）
     noise = _cascade(rng.standard_normal(n), F, BW, sr)
     noise = np.diff(noise, prepend=noise[0])
-    noise *= (rms(voiced) + 1e-12) / (rms(noise) + 1e-12) * db_to_lin(BREATH_NOISE_DB)  # 气声
+    # 气声要限定在低频段：自然的气声集中在共振峰一带、高频快速滚降；白噪声经共振峰+嘴辐射之后
+    # 3–12 kHz 还是一片平坦的"嘶"声（实测 6–12 kHz 频带里噪声占比只比谐波低 3 dB）。
+    # 用 4 阶低通（3.5 kHz）把高频滚降下去，只保留贴近元音音色的一段气声。
+    for _ in range(2):
+        noise = filt(noise, *biquad("lowpass", sr, 3500.0, 0.707))
+    noise *= (rms(voiced) + 1e-12) / (rms(noise) + 1e-12) * db_to_lin(breath_db)  # 气声
     y = (voiced + noise) * A
     fade(y, int(0.008 * sr), int(0.030 * sr))
     y *= 0.12 / (rms(y) + 1e-12)                          # 统一 RMS
@@ -290,20 +295,20 @@ def synth_initial(name: str, spec: dict, f0: float = DEFAULT_F0, sr: int = SR) -
 # ----------------------------------------------------------------------------
 # 构建 / 加载
 # ----------------------------------------------------------------------------
-def spec_signature(f0: float = DEFAULT_F0) -> str:
+def spec_signature(f0: float = DEFAULT_F0, breath_db: float = BREATH_NOISE_DB) -> str:
     """声库生成参数的签名：合成器改了音色/声母参数后，旧的内置声库能自动发现并重建。"""
-    key = repr((FINAL_PARTS, INITIAL_SPECS, VOWEL_TARGETS, BREATH_NOISE_DB, float(f0)))
+    key = repr((FINAL_PARTS, INITIAL_SPECS, VOWEL_TARGETS, float(breath_db), float(f0)))
     return f"{zlib.crc32(key.encode('utf-8')):08x}"
 
 
-def build_voicebank(out_dir: str, f0: float = DEFAULT_F0, sr: int = SR) -> dict:
+def build_voicebank(out_dir: str, f0: float = DEFAULT_F0, sr: int = SR, breath_db: float = BREATH_NOISE_DB) -> dict:
     os.makedirs(os.path.join(out_dir, "finals"), exist_ok=True)
     os.makedirs(os.path.join(out_dir, "initials"), exist_ok=True)
-    manifest = {"sr": sr, "f0": float(f0), "source": "builtin",
-                "signature": spec_signature(f0), "finals": {}, "initials": {}}
+    manifest = {"sr": sr, "f0": float(f0), "source": "builtin", "breath_db": float(breath_db),
+                "signature": spec_signature(f0, breath_db), "finals": {}, "initials": {}}
 
     for name, parts in FINAL_PARTS.items():
-        y, ls, le = synth_final(name, parts, f0, sr)
+        y, ls, le = synth_final(name, parts, f0, sr, breath_db=breath_db)
         rel = f"finals/{name}.wav"
         write_wav(os.path.join(out_dir, rel), y, sr, bits=16)
         manifest["finals"][name] = dict(file=rel, dur=round(len(y) / sr, 4),
