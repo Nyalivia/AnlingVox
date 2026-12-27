@@ -24,7 +24,7 @@ W_MAP = {
 
 # 声库里的全部韵母
 FINALS = [
-    "a", "o", "e", "i", "u", "v", "er", "ii",
+    "a", "o", "e", "i", "u", "v", "er", "ii", "iir",
     "ai", "ei", "ao", "ou",
     "an", "en", "ang", "eng", "ong",
     "ia", "ie", "iao", "iu", "ian", "in", "iang", "ing", "iong",
@@ -63,8 +63,10 @@ def parse(syllable: str):
     # bo po mo fo 实际读作 buo puo muo fuo
     if ini in ("b", "p", "m", "f") and rest == "o":
         rest = "uo"
-    # zhi chi shi ri zi ci si 的舌尖元音
-    if ini in ("zh", "ch", "sh", "r", "z", "c", "s") and rest == "i":
+    # zhi chi shi ri 的舌尖后元音 [ʅ]（卷舌）；zi ci si 的舌尖前元音 [ɿ]
+    if ini in ("zh", "ch", "sh", "r") and rest == "i":
+        rest = "iir"
+    if ini in ("z", "c", "s") and rest == "i":
         rest = "ii"
     if ini == "" and rest == "i":
         return "", "i"

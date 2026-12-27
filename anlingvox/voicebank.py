@@ -35,7 +35,8 @@ VOWEL_TARGETS = {
     "v":  dict(f=[300, 2050, 2550, 3800, 5000], bw=[55, 105, 165, 230, 350], amp=0.95),  # ü [y]
     "ee": dict(f=[600, 1750, 2700, 3900, 4800], bw=[85, 120, 170, 230, 340], amp=0.98),  # ê [ɛ]：ie / ian / üe / üan 的元音
     "er": dict(f=[520, 1400, 1900, 3600, 4700], bw=[85, 120, 170, 230, 330], amp=1.00),
-    "ii": dict(f=[380, 1450, 2750, 3850, 4900], bw=[80, 120, 170, 230, 340], amp=0.95),  # 舌尖元音
+    "ii": dict(f=[380, 1450, 2750, 3850, 4900], bw=[80, 120, 170, 230, 340], amp=0.95),  # 舌尖前元音 [ɿ]：zi ci si
+    "iir": dict(f=[390, 1400, 2200, 3300, 4600], bw=[80, 120, 180, 240, 350], amp=0.95),  # 舌尖后元音 [ʅ]：zhi chi shi ri（卷舌，F3 更低）
     "n":  dict(f=[280, 1550, 2700, 3800, 4700], bw=[130, 220, 320, 320, 340], amp=0.55),  # 前鼻尾
     "ng": dict(f=[280, 1050, 2600, 3800, 4700], bw=[130, 240, 320, 320, 340], amp=0.50),  # 后鼻尾
 }
@@ -52,6 +53,7 @@ FINAL_PARTS = {
     "v":  [("v", 1.25)],
     "er": [("er", 1.25)],
     "ii": [("ii", 1.25)],
+    "iir": [("iir", 1.25)],
     # 复韵母
     "ai": [("a", 0.85), ("i", 0.35)],
     "ei": [("e", 0.85), ("i", 0.35)],
@@ -196,21 +198,43 @@ def _formant_tracks(parts, n: int, sr: int, smooth_ms: float = 28.0, onset_from=
     注意 pos 按「整个韵母的总时长」归一化，所以 n 只截开头一段也能得到同一条轨迹。
     """
     total = sum(d for _, d in parts)
-    centers, names = [], []
-    c = 0.0
-    for nm, d in parts:
-        centers.append((c + d / 2.0) / total)
-        names.append(nm)
-        c += d
-    centers = np.asarray(centers)
+    names = [nm for nm, _ in parts]
+    # 控制点：每段的大部分时间保持在目标值（平台），只在段与段的交界处做 ±w 的过渡（w = min(50 ms, 段长的 30%)）。
+    # 旧版是按段中点做线性插值：多段韵母的共振峰在整段里一直斜着走（三角形），几乎到不了目标值，
+    # 循环区里也在缓慢变化 → 长音的音色不稳、元音不到位。
+    starts, t = [], 0.0
+    for _, d in parts:
+        starts.append(t)
+        t += d
+    ws = [min(0.05, 0.30 * d) for _, d in parts]
+    xs, idxs = [0.0], [0]
+    for i in range(len(parts)):
+        end = starts[i] + parts[i][1]
+        xi = (end - ws[i]) / total
+        if xi > xs[-1]:
+            xs.append(xi)
+            idxs.append(i)
+        if i + 1 < len(parts):
+            xn = min(1.0, (end + ws[i + 1]) / total)
+            if xn > xs[-1]:
+                xs.append(xn)
+                idxs.append(i + 1)
+    if xs[-1] < 1.0:
+        xs.append(1.0)
+        idxs.append(len(parts) - 1)
+    xs = np.asarray(xs)
+    idxs = np.asarray(idxs)
     pos = (np.arange(n) / sr) / total
     nf = len(VOWEL_TARGETS[names[0]]["f"])
     F = np.zeros((nf, n))
     BW = np.zeros((nf, n))
     for j in range(nf):
-        F[j] = np.interp(pos, centers, [VOWEL_TARGETS[nm]["f"][j] for nm in names])
-        BW[j] = np.interp(pos, centers, [VOWEL_TARGETS[nm]["bw"][j] for nm in names])
-    A = np.interp(pos, centers, [VOWEL_TARGETS[nm]["amp"] for nm in names])
+        vals = np.asarray([VOWEL_TARGETS[nm]["f"][j] for nm in names])[idxs]
+        F[j] = np.interp(pos, xs, vals)
+        vals_bw = np.asarray([VOWEL_TARGETS[nm]["bw"][j] for nm in names])[idxs]
+        BW[j] = np.interp(pos, xs, vals_bw)
+    vals_a = np.asarray([VOWEL_TARGETS[nm]["amp"] for nm in names])[idxs]
+    A = np.interp(pos, xs, vals_a)
     k = int(smooth_ms * 1e-3 * sr)
     for j in range(nf):
         F[j] = _smooth(F[j], k)
