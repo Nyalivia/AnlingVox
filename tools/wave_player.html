@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AnlingVox 波形播放器</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #14161a; color: #d8dde6; font: 14px/1.4 system-ui, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  #bar { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; padding: 10px 14px; background: #1c2027; border-bottom: 1px solid #2a303a; }
+  #bar button, #bar select, #bar input[type=file] { background: #2a303a; color: #d8dde6; border: 1px solid #3a4250; border-radius: 5px; padding: 4px 8px; font-size: 13px; }
+  #bar button { cursor: pointer; }
+  #bar button:hover { background: #343c48; }
+  #play { min-width: 84px; font-weight: 600; }
+  label { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+  #seek { flex: 1 1 260px; min-width: 180px; }
+  #tlabel { font-variant-numeric: tabular-nums; min-width: 190px; }
+  #msg { padding: 4px 14px; color: #9aa4b2; font-size: 12px; min-height: 18px; }
+  #cvwrap { position: relative; padding: 0 0 8px; }
+  canvas { display: block; width: 100vw; cursor: crosshair; background: #0d0f12; }
+  .jump button { padding: 2px 6px; font-size: 12px; }
+  .hint { color: #7c8797; font-size: 12px; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <label>文件
+    <select id="fileSel">
+      <option value="群星下的游荡者_vocal.wav">群星下的游荡者_vocal.wav（带气声，默认）</option>
+      <option value="群星下的游荡者_vocal_breath.wav">群星下的游荡者_vocal_breath.wav（带气声）</option>
+      <option value="群星下的游荡者_vocal_nobreath.wav">群星下的游荡者_vocal_nobreath.wav（无气声）</option>
+      <option value="群星下的游荡者_mix.wav">群星下的游荡者_mix.wav（混音）</option>
+      <option value="群星下的游荡者_mix_nobreath.wav">群星下的游荡者_mix_nobreath.wav（混音·无气声）</option>
+    </select>
+  </label>
+  <input type="file" id="filePick" accept="audio/*">
+  <button id="play">▶ 播放</button>
+  <label>速度
+    <select id="speed">
+      <option value="0.1">0.1×</option>
+      <option value="0.25">0.25×</option>
+      <option value="0.5">0.5×</option>
+      <option value="0.75">0.75×</option>
+      <option value="1" selected>1×</option>
+      <option value="1.5">1.5×</option>
+      <option value="2">2×</option>
+      <option value="4">4×</option>
+    </select>
+  </label>
+  <label><input type="checkbox" id="keepPitch"> 变速不变调</label>
+  <label>跳到(秒) <input id="jump" type="number" step="0.01" min="0" style="width:76px;background:#2a303a;color:#d8dde6;border:1px solid #3a4250;border-radius:5px;padding:3px 5px"> <button id="jumpBtn">跳</button></label>
+  <span class="jump">
+    <button data-t="4.34">4.34</button>
+    <button data-t="18.34">18.34</button>
+    <button data-t="43.34">43.34</button>
+    <button data-t="51.17">51.17</button>
+    <button data-t="68.34">68.34</button>
+  </span>
+</div>
+<div id="bar">
+  <input type="range" id="seek" min="0" max="1" step="0.0001" value="0">
+  <span id="tlabel">0.000 s</span>
+  <label>窗口(ms) <select id="scopeMs"></select></label>
+  <label><input type="checkbox" id="autoScale" checked> 自动增益</label>
+  <span class="hint">滚轮缩放 · 拖拽平移 · 点击定位</span>
+</div>
+<div id="msg"></div>
+<div id="cvwrap"><canvas id="cv"></canvas></div>
+
+<script>
+(function () {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const audio = new Audio();
+  audio.preload = "auto";
+  const cv = $("cv"), ctx = cv.getContext("2d");
+  const msg = $("msg");
+
+  let actx = null, analyser = null, srcNode = null;
+  let buf = null;               // decoded AudioBuffer (全曲波形模式)
+  let mono = null, sr = 48000;  // 混成单声道 + 采样率
+  let chunk = 64, cmin = null, cmax = null;   // 预计算的块级 min/max
+  let mode = "none";            // "wave" | "scope"
+  let view = { start: 0, dur: 1 };   // 波形视图 [start, start+dur] 秒
+  let dragging = false, dragX0 = 0, dragStart0 = 0, moved = false;
+
+  const COL_BG = "#0d0f12", COL_WAVE = "#4da3ff", COL_MID = "#263041",
+        COL_HEAD = "#ff5a5a", COL_TEXT = "#9aa4b2", COL_GRID = "#1a2029";
+
+  function fmt(t) {
+    const m = Math.floor(t / 60), s = t - m * 60;
+    return t.toFixed(3) + " s (" + m + ":" + s.toFixed(2).padStart(5, "0") + ")";
+  }
+
+  // ---------- 解码（全曲波形模式） ----------
+  async function decodeUrl(url) {
+    const resp = await fetch(url);
+    if (!resp.ok) throw new Error("HTTP " + resp.status);
+    const ab = await resp.arrayBuffer();
+    if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+    buf = await actx.decodeAudioData(ab);
+    sr = buf.sampleRate;
+    const n = buf.length, ch = buf.numberOfChannels;
+    mono = new Float32Array(n);
+    for (let c = 0; c < ch; c++) {
+      const d = buf.getChannelData(c);
+      for (let i = 0; i < n; i++) mono[i] += d[i] / ch;
+    }
+    const nb = Math.ceil(n / chunk);
+    cmin = new Float32Array(nb); cmax = new Float32Array(nb);
+    for (let b = 0; b < nb; b++) {
+      let lo = 1e9, hi = -1e9;
+      const e = Math.min(n, (b + 1) * chunk);
+      for (let i = b * chunk; i < e; i++) { const v = mono[i]; if (v < lo) lo = v; if (v > hi) hi = v; }
+      cmin[b] = lo; cmax[b] = hi;
+    }
+    mode = "wave";
+    view = { start: 0, dur: n / sr };
+  }
+
+  function setupScope() {
+    if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+    if (!srcNode) {
+      srcNode = actx.createMediaElementSource(audio);
+      analyser = actx.createAnalyser();
+      analyser.smoothingTimeConstant = 0;
+      srcNode.connect(analyser);
+      analyser.connect(actx.destination);
+    }
+    mode = "scope";
+    fillScopeSelect();
+  }
+
+  function fillScopeSelect() {
+    const sel = $("scopeMs");
+    sel.innerHTML = "";
+    const opts = [1024, 2048, 4096, 8192, 16384, 32768];
+    for (const f of opts) {
+      const o = document.createElement("option");
+      o.value = String(f);
+      o.textContent = (f / 48).toFixed(0) + " ms（" + f + " 采样）";
+      if (f === 2048) o.selected = true;
+      sel.appendChild(o);
+    }
+    sel.onchange = () => { if (analyser) analyser.fftSize = parseInt(sel.value, 10); };
+  }
+
+  async function loadUrl(url) {
+    msg.textContent = "加载 " + url + " …";
+    try {
+      audio.src = url;
+      audio.load();
+      await decodeUrl(url);
+      $("msg").textContent = "全曲波形模式：" + url + "  （时长 " + (buf.length / sr).toFixed(2) + " s，" +
+        buf.numberOfChannels + " 声道 " + sr + " Hz）";
+      $("seek").max = String(buf.length / sr);
+      draw();
+    } catch (e) {
+      audio.src = url; audio.load();
+      setupScope();
+      msg.textContent = "全曲波形解码失败（file:// 下浏览器可能禁止 fetch 本地文件）：" + e +
+        "。已切换为「实时示波器」模式：播放时显示当前波形窗口；也可以用上面的「选择文件」按钮（解码一定成功，可看全曲波形）。";
+      draw();
+    }
+  }
+
+  // ---------- 绘制 ----------
+  function resize() {
+    const dpr = window.devicePixelRatio || 1;
+    const h = Math.max(260, Math.min(520, Math.floor(window.innerHeight * 0.55)));
+    cv.style.height = h + "px";
+    cv.width = Math.floor(cv.clientWidth * dpr);
+    cv.height = Math.floor(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    draw();
+  }
+
+  function draw() {
+    const W = cv.clientWidth, H = cv.clientHeight;
+    ctx.fillStyle = COL_BG; ctx.fillRect(0, 0, W, H);
+    ctx.font = "12px system-ui, sans-serif";
+    ctx.fillStyle = COL_TEXT; ctx.textBaseline = "top";
+    if (mode === "wave") drawWave(W, H);
+    else if (mode === "scope") drawScope(W, H);
+    else {
+      ctx.fillText("没有加载音频。选一个文件，或把本页面放在 wav 同目录下。", 12, 12);
+    }
+  }
+
+  function drawWave(W, H) {
+    const mid = H / 2, half = H / 2 - 16;
+    // 网格：0 线 + 时间刻度
+    ctx.strokeStyle = COL_MID; ctx.beginPath(); ctx.moveTo(0, mid); ctx.lineTo(W, mid); ctx.stroke();
+    const nPx = Math.max(1, Math.floor(W));
+    const t0 = view.start, t1 = view.start + view.dur;
+    const i0 = Math.max(0, Math.floor(t0 * sr)), i1 = Math.min(mono.length, Math.ceil(t1 * sr));
+    // 自动增益：视图内峰值
+    let peak = 0.0;
+    {
+      const a = Math.floor(i0 / chunk), b = Math.min(cmax.length, Math.ceil(i1 / chunk) + 1);
+      for (let k = a; k < b; k++) { const v = Math.max(Math.abs(cmin[k]), Math.abs(cmax[k])); if (v > peak) peak = v; }
+      if (peak <= 0) peak = 1;
+      if (!$("autoScale").checked) peak = 1.0;
+    }
+    const scale = half / peak;
+    // 每像素列取 min/max
+    ctx.strokeStyle = COL_WAVE; ctx.beginPath();
+    for (let px = 0; px < nPx; px++) {
+      const a = i0 + Math.floor((i1 - i0) * px / nPx);
+      const b = Math.max(a + 1, i0 + Math.floor((i1 - i0) * (px + 1) / nPx));
+      let lo = 1e9, hi = -1e9;
+      if (b - a >= chunk * 2) {
+        const kb0 = Math.floor(a / chunk), kb1 = Math.min(cmax.length - 1, Math.floor((b - 1) / chunk));
+        for (let k = kb0; k <= kb1; k++) { if (cmin[k] < lo) lo = cmin[k]; if (cmax[k] > hi) hi = cmax[k]; }
+      } else {
+        for (let i = a; i < b && i < mono.length; i++) { const v = mono[i]; if (v < lo) lo = v; if (v > hi) hi = v; }
+      }
+      if (lo > hi) continue;
+      const y1 = mid - hi * scale, y2 = mid - lo * scale;
+      ctx.moveTo(px + 0.5, y1);
+      ctx.lineTo(px + 0.5, Math.max(y2, y1 + 0.6));
+    }
+    ctx.stroke();
+    // 时间刻度（自适应步长）
+    const steps = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 30, 60];
+    let step = steps[steps.length - 1];
+    for (const s of steps) if (view.dur / s <= 10) { step = s; break; }
+    ctx.fillStyle = COL_TEXT; ctx.strokeStyle = COL_GRID;
+    for (let t = Math.ceil(t0 / step) * step; t <= t1 + 1e-9; t += step) {
+      const x = (t - t0) / view.dur * W;
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+      ctx.fillText(t.toFixed(step < 1 ? 2 : 1) + " s", x + 3, H - 16);
+    }
+    // 顶部信息
+    ctx.fillStyle = COL_TEXT;
+    ctx.fillText("视图 " + t0.toFixed(3) + "–" + t1.toFixed(3) + " s（跨 " + (view.dur * 1000).toFixed(1) + " ms）  峰值归一 ±" +
+      peak.toFixed(3) + (($("autoScale").checked) ? "（自动增益）" : "（满幅 ±1.0）"), 8, 6);
+    // 播放头
+    const ct = audio.currentTime;
+    if (ct >= t0 && ct <= t1) {
+      const x = (ct - t0) / view.dur * W;
+      ctx.strokeStyle = COL_HEAD; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); ctx.lineWidth = 1;
+    }
+  }
+
+  function drawScope(W, H) {
+    if (!analyser) return;
+    const mid = H / 2, half = H / 2 - 20;
+    analyser.fftSize = parseInt($("scopeMs").value, 10) || 2048;
+    const data = new Float32Array(analyser.fftSize);
+    analyser.getFloatTimeDomainData(data);
+    ctx.strokeStyle = COL_MID; ctx.beginPath(); ctx.moveTo(0, mid); ctx.lineTo(W, mid); ctx.stroke();
+    let peak = 0.0;
+    for (let i = 0; i < data.length; i++) { const a = Math.abs(data[i]); if (a > peak) peak = a; }
+    if (peak <= 0) peak = 1;
+    const scale = half / (($("autoScale").checked) ? peak : Math.max(peak, 1.0));
+    ctx.strokeStyle = COL_WAVE; ctx.beginPath();
+    for (let px = 0; px < W; px++) {
+      const i = Math.floor(px / W * data.length);
+      const y = mid - data[i] * scale;
+      if (px === 0) ctx.moveTo(px, y); else ctx.lineTo(px, y);
+    }
+    ctx.stroke();
+    ctx.fillStyle = COL_TEXT;
+    ctx.fillText("实时示波器（当前 " + (data.length / sr * 1000).toFixed(0) + " ms 窗口，峰值 " + peak.toFixed(3) + "）— 播放时更新", 8, 6);
+    const ct = audio.currentTime;
+    ctx.fillText("t = " + ct.toFixed(3) + " s", 8, 24);
+  }
+
+  // ---------- 刷新循环 ----------
+  let lastCt = 0;
+  function tick() {
+    const ct = audio.currentTime;
+    if (!audio.paused) {
+      // 播放头追出视图时翻页（保留一点前视）
+      if (mode === "wave" && !dragging) {
+        if (ct < view.start || ct > view.start + view.dur) {
+          view.start = Math.max(0, Math.min(ct - view.dur * 0.1, Math.max(0, (buf.length / sr) - view.dur)));
+        }
+      }
+      $("tlabel").textContent = fmt(ct);
+      if (!$("seek").matches(":active")) $("seek").value = String(ct);
+      draw();
+    } else if (ct !== lastCt) { draw(); }
+    lastCt = ct;
+    requestAnimationFrame(tick);
+  }
+
+  // ---------- 控件 ----------
+  $("play").onclick = async () => {
+    if (audio.paused) {
+      if (actx && actx.state === "suspended") await actx.resume();
+      try { await audio.play(); $("play").textContent = "⏸ 暂停"; } catch (e) { msg.textContent = "播放失败：" + e; }
+    } else { audio.pause(); $("play").textContent = "▶ 播放"; }
+  };
+  audio.onended = () => { $("play").textContent = "▶ 播放"; };
+  $("speed").onchange = () => {
+    audio.playbackRate = parseFloat($("speed").value);
+    audio.preservesPitch = $("keepPitch").checked;
+    if ("mozPreservesPitch" in audio) audio.mozPreservesPitch = $("keepPitch").checked;
+    if ("webkitPreservesPitch" in audio) audio.webkitPreservesPitch = $("keepPitch").checked;
+  };
+  $("keepPitch").onchange = () => $("speed").onchange();
+  $("seek").oninput = () => { audio.currentTime = parseFloat($("seek").value); $("tlabel").textContent = fmt(audio.currentTime); draw(); };
+  function jumpTo(t) { audio.currentTime = t; $("tlabel").textContent = fmt(t); if (mode === "wave") centerOn(t); draw(); }
+  $("jumpBtn").onclick = () => jumpTo(parseFloat($("jump").value) || 0);
+  document.querySelectorAll(".jump button").forEach(b => b.onclick = () => { $("jump").value = b.dataset.t; jumpTo(parseFloat(b.dataset.t)); });
+  function centerOn(t) {
+    view.start = Math.max(0, Math.min(t - view.dur / 2, Math.max(0, (buf.length / sr) - view.dur)));
+  }
+  $("fileSel").onchange = () => loadUrl($("fileSel").value);
+  $("filePick").onchange = () => {
+    const f = $("filePick").files[0];
+    if (f) loadUrl(URL.createObjectURL(f));
+  };
+
+  // 波形视图：滚轮缩放、拖拽平移、点击定位
+  cv.addEventListener("wheel", (ev) => {
+    if (mode !== "wave") return;
+    ev.preventDefault();
+    const rect = cv.getBoundingClientRect();
+    const xr = (ev.clientX - rect.left) / rect.width;
+    const tAt = view.start + xr * view.dur;
+    const f = ev.deltaY > 0 ? 1.25 : 0.8;
+    const total = buf.length / sr;
+    let d = Math.max(0.005, Math.min(total, view.dur * f));
+    let s = tAt - xr * d;
+    s = Math.max(0, Math.min(s, Math.max(0, total - d)));
+    view = { start: s, dur: d };
+    draw();
+  }, { passive: false });
+  cv.addEventListener("mousedown", (ev) => {
+    if (mode !== "wave") return;
+    dragging = true; moved = false;
+    dragX0 = ev.clientX; dragStart0 = view.start;
+  });
+  window.addEventListener("mousemove", (ev) => {
+    if (!dragging || mode !== "wave") return;
+    const rect = cv.getBoundingClientRect();
+    const dt = -(ev.clientX - dragX0) / rect.width * view.dur;
+    if (Math.abs(ev.clientX - dragX0) > 3) moved = true;
+    const total = buf.length / sr;
+    view.start = Math.max(0, Math.min(dragStart0 + dt, Math.max(0, total - view.dur)));
+    draw();
+  });
+  window.addEventListener("mouseup", (ev) => {
+    if (!dragging) return;
+    dragging = false;
+    if (!moved && mode === "wave") {
+      const rect = cv.getBoundingClientRect();
+      const xr = (ev.clientX - rect.left) / rect.width;
+      audio.currentTime = Math.max(0, Math.min(view.start + xr * view.dur, buf.length / sr));
+      $("tlabel").textContent = fmt(audio.currentTime);
+      draw();
+    }
+  });
+  window.addEventListener("resize", resize);
+
+  // ---------- 启动 ----------
+  fillScopeSelect();
+  resize();
+  loadUrl($("fileSel").value);
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>
