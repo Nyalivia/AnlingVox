@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 生成物（可随时重建）
+voicebank/
+out/
+*.wav
+*.npy
+
+# 上传的原始素材：体积大且版权归原作者，不入库
+演示歌曲/
+upload/
+
+# 凭据类：一律不入库
+.ssh/
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+.env
