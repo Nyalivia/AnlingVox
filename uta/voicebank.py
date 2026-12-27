@@ -1,0 +1,341 @@
+"""声库：用共振峰合成器“预录”中文音节的声母/韵母采样，写出 wav + manifest.json；也支持加载外部录音。
+
+- 韵母（finals）：是一个连续的元音滑动（如 iao = i→a→o，iang = i→a→ng），
+  每个韵母采一个长 ~1.2 s 的样本来表示，带一个稳态循环区间（用来拉长音）。
+- 声母（initials）：塞音/擦音/塞擦音用带通噪声 + 爆破包络合成；m n l r 是浊辅音，用共振峰合成。
+所有采样都按同一个基频 f0（默认 G4 = 392 Hz）合成，之后由 PSOLA 变调到乐谱音高。
+"""
+from __future__ import annotations
+
+import json
+import os
+import zlib
+
+import numpy as np
+from scipy import signal
+
+from .dsp import SR, biquad, db_to_lin, fade, filt, rms, resonator_coeffs, write_wav
+
+DEFAULT_F0 = 392.0  # G4
+
+# ----------------------------------------------------------------------------
+# 音色目标：元音/鼻尾的共振峰 (F1..F4)、带宽、幅度
+# ----------------------------------------------------------------------------
+VOWEL_TARGETS = {
+    "a":  dict(f=[950, 1350, 2950, 3900], bw=[90, 110, 170, 230], amp=1.00),
+    "o":  dict(f=[520, 850, 2750, 3800],  bw=[70, 95, 160, 220],  amp=1.00),
+    "e":  dict(f=[540, 1250, 2700, 3800], bw=[80, 110, 160, 220], amp=1.00),
+    "i":  dict(f=[300, 2450, 3200, 4000], bw=[55, 110, 180, 230], amp=0.95),
+    "u":  dict(f=[340, 760, 2600, 3700],  bw=[65, 95, 160, 220],  amp=0.95),
+    "v":  dict(f=[300, 2050, 2550, 3800], bw=[55, 105, 165, 230], amp=0.95),  # ü [y]
+    "er": dict(f=[520, 1400, 1900, 3600], bw=[85, 120, 170, 230], amp=1.00),
+    "ii": dict(f=[380, 1450, 2750, 3850], bw=[80, 120, 170, 230], amp=0.95),  # 舌尖元音
+    "n":  dict(f=[280, 1550, 2700, 3800], bw=[130, 220, 320, 320], amp=0.55),  # 前鼻尾
+    "ng": dict(f=[280, 1050, 2600, 3800], bw=[130, 240, 320, 320], amp=0.50),  # 后鼻尾
+}
+
+# ----------------------------------------------------------------------------
+# 韵母 → [(目标音, 秒), ...]，总长约 1.1–1.3 s；主元音所在段即循环区
+# ----------------------------------------------------------------------------
+FINAL_PARTS = {
+    "a":  [("a", 1.25)],
+    "o":  [("o", 1.25)],
+    "e":  [("e", 1.25)],
+    "i":  [("i", 1.25)],
+    "u":  [("u", 1.25)],
+    "v":  [("v", 1.25)],
+    "er": [("er", 1.25)],
+    "ii": [("ii", 1.25)],
+    # 复韵母
+    "ai": [("a", 0.85), ("i", 0.35)],
+    "ei": [("e", 0.85), ("i", 0.35)],
+    "ao": [("a", 0.85), ("u", 0.35)],
+    "ou": [("o", 0.85), ("u", 0.35)],
+    # 鼻韵母
+    "an": [("a", 0.95), ("n", 0.30)],
+    "en": [("e", 0.95), ("n", 0.30)],
+    "ang": [("a", 0.95), ("ng", 0.30)],
+    "eng": [("e", 0.95), ("ng", 0.30)],
+    "ong": [("o", 0.95), ("ng", 0.30)],
+    # i 介音
+    "ia":   [("i", 0.20), ("a", 1.00)],
+    "ie":   [("i", 0.20), ("e", 1.00)],
+    "iao":  [("i", 0.18), ("a", 0.75), ("u", 0.30)],
+    "iu":   [("i", 0.20), ("o", 0.70), ("u", 0.30)],
+    "ian":  [("i", 0.20), ("e", 0.80), ("n", 0.30)],
+    "in":   [("i", 0.95), ("n", 0.30)],
+    "iang": [("i", 0.20), ("a", 0.80), ("ng", 0.30)],
+    "ing":  [("i", 0.95), ("ng", 0.30)],
+    "iong": [("v", 0.20), ("o", 0.80), ("ng", 0.30)],
+    # u 介音
+    "ua":   [("u", 0.20), ("a", 1.00)],
+    "uo":   [("u", 0.20), ("o", 1.00)],
+    "uai":  [("u", 0.18), ("a", 0.70), ("i", 0.30)],
+    "ui":   [("u", 0.20), ("e", 0.65), ("i", 0.30)],
+    "uan":  [("u", 0.20), ("a", 0.75), ("n", 0.30)],
+    "un":   [("u", 0.20), ("e", 0.75), ("n", 0.30)],
+    "uang": [("u", 0.20), ("a", 0.75), ("ng", 0.30)],
+    "ueng": [("u", 0.20), ("e", 0.75), ("ng", 0.30)],
+    # ü 介音
+    "ve":  [("v", 0.25), ("e", 0.95)],
+    "van": [("v", 0.20), ("e", 0.75), ("n", 0.30)],
+    "vn":  [("v", 0.95), ("n", 0.30)],
+}
+
+# ----------------------------------------------------------------------------
+# 声母合成参数
+# ----------------------------------------------------------------------------
+INITIAL_SPECS = {
+    # 塞音：closure(闭塞) + burst(爆破) + aspiration(送气)
+    "b": dict(kind="stop", dur=0.045, closure=0.026, burst_dur=0.006, burst_fc=1200, burst_bw=1200, asp_dur=0.013, asp_rms=0.05),
+    "p": dict(kind="stop", dur=0.085, closure=0.028, burst_dur=0.006, burst_fc=1200, burst_bw=1200, asp_dur=0.051, asp_rms=0.10),
+    "d": dict(kind="stop", dur=0.045, closure=0.024, burst_dur=0.006, burst_fc=3800, burst_bw=2200, asp_dur=0.015, asp_rms=0.05),
+    "t": dict(kind="stop", dur=0.085, closure=0.026, burst_dur=0.006, burst_fc=3800, burst_bw=2200, asp_dur=0.053, asp_rms=0.10),
+    "g": dict(kind="stop", dur=0.050, closure=0.028, burst_dur=0.008, burst_fc=2000, burst_bw=1400, asp_dur=0.014, asp_rms=0.05),
+    "k": dict(kind="stop", dur=0.090, closure=0.030, burst_dur=0.008, burst_fc=2000, burst_bw=1400, asp_dur=0.052, asp_rms=0.10),
+    # 擦音
+    "f": dict(kind="fric", dur=0.085, fc=4500, bw=4500, rms=0.040),
+    "h": dict(kind="fric", dur=0.070, fc=1600, bw=2800, rms=0.050),
+    "x": dict(kind="fric", dur=0.095, fc=4300, bw=1600, rms=0.070),
+    "sh": dict(kind="fric", dur=0.100, fc=3100, bw=1100, rms=0.075),
+    "s": dict(kind="fric", dur=0.095, fc=6800, bw=2200, rms=0.070),
+    # 塞擦音：burst + fric
+    "j": dict(kind="affric", dur=0.070, burst_dur=0.010, burst_fc=4300, burst_bw=1600, fric_dur=0.040, fc=4300, bw=1600, rms=0.07),
+    "q": dict(kind="affric", dur=0.105, burst_dur=0.010, burst_fc=4300, burst_bw=1600, fric_dur=0.075, fc=4300, bw=1600, rms=0.08),
+    "zh": dict(kind="affric", dur=0.075, burst_dur=0.008, burst_fc=3100, burst_bw=1100, fric_dur=0.047, fc=3100, bw=1100, rms=0.075),
+    "ch": dict(kind="affric", dur=0.105, burst_dur=0.008, burst_fc=3100, burst_bw=1100, fric_dur=0.075, fc=3100, bw=1100, rms=0.08),
+    "z": dict(kind="affric", dur=0.065, burst_dur=0.008, burst_fc=6800, burst_bw=2200, fric_dur=0.035, fc=6800, bw=2200, rms=0.07),
+    "c": dict(kind="affric", dur=0.095, burst_dur=0.008, burst_fc=6800, burst_bw=2200, fric_dur=0.065, fc=6800, bw=2200, rms=0.08),
+    # 浊辅音
+    "m": dict(kind="voiced", dur=0.060, f=[260, 1000, 2400, 3500], bw=[100, 200, 250, 300], amp=0.60, rms=0.10),
+    "n": dict(kind="voiced", dur=0.055, f=[270, 1500, 2600, 3600], bw=[110, 200, 250, 300], amp=0.60, rms=0.10),
+    "l": dict(kind="voiced", dur=0.050, f=[360, 1150, 2800, 3700], bw=[70, 110, 180, 240], amp=0.85, rms=0.11),
+    "r": dict(kind="voiced", dur=0.055, f=[360, 1400, 1900, 3600], bw=[80, 130, 180, 240], amp=0.70, rms=0.11, noise=0.15),
+}
+
+
+# ----------------------------------------------------------------------------
+# 合成核心
+# ----------------------------------------------------------------------------
+def _seed(name: str) -> int:
+    return zlib.crc32(name.encode("utf-8")) & 0x7FFFFFFF
+
+
+def _glottal_source(n: int, f0: float, sr: int = SR) -> np.ndarray:
+    """声门脉冲源：谐波幅度 1/k²（-12 dB/oct），同相位叠加成脉冲。"""
+    t = np.arange(n) / sr
+    kmax = max(1, int(0.45 * sr / f0))
+    y = np.zeros(n)
+    for k in range(1, kmax + 1):
+        y += (1.0 / (k * k)) * np.cos(2.0 * np.pi * k * f0 * t)
+    y -= y.mean()
+    return y
+
+
+def _smooth(arr: np.ndarray, k: int) -> np.ndarray:
+    k = max(1, int(k) | 1)
+    w = np.hanning(k + 2)[1:-1]
+    w /= w.sum()
+    pad = k // 2
+    return np.convolve(np.pad(arr, (pad, pad), mode="edge"), w, mode="valid")
+
+
+def _formant_tracks(parts, n: int, sr: int, smooth_ms: float = 28.0):
+    """把若干 (目标音, 秒) 控制点插值成逐采样共振峰轨迹。"""
+    total = sum(d for _, d in parts)
+    centers, names = [], []
+    c = 0.0
+    for nm, d in parts:
+        centers.append((c + d / 2.0) / total)
+        names.append(nm)
+        c += d
+    centers = np.asarray(centers)
+    pos = np.linspace(0.0, 1.0, n)
+    F = np.zeros((4, n))
+    BW = np.zeros((4, n))
+    for j in range(4):
+        F[j] = np.interp(pos, centers, [VOWEL_TARGETS[nm]["f"][j] for nm in names])
+        BW[j] = np.interp(pos, centers, [VOWEL_TARGETS[nm]["bw"][j] for nm in names])
+    A = np.interp(pos, centers, [VOWEL_TARGETS[nm]["amp"] for nm in names])
+    k = int(smooth_ms * 1e-3 * sr)
+    for j in range(4):
+        F[j] = _smooth(F[j], k)
+        BW[j] = _smooth(BW[j], k)
+    A = _smooth(A, k)
+    return F, BW, A
+
+
+def _cascade(x: np.ndarray, F: np.ndarray, BW: np.ndarray, sr: int = SR, block: int = 240) -> np.ndarray:
+    """时变级联共振峰滤波（每 5 ms 更新一次系数，状态连续）。"""
+    n = len(x)
+    y = x.astype(np.float64)
+    for j in range(4):
+        out = np.empty(n)
+        zi = np.zeros(2)
+        for i0 in range(0, n, block):
+            i1 = min(n, i0 + block)
+            mid = (i0 + i1) // 2
+            A, a = resonator_coeffs(float(F[j][mid]), float(BW[j][mid]), sr)
+            out[i0:i1], zi = signal.lfilter([A], a, y[i0:i1], zi=zi)
+        y = out
+    return y
+
+
+def synth_final(name: str, parts, f0: float = DEFAULT_F0, sr: int = SR):
+    """合成一个韵母样本，返回 (波形, loop_start 秒, loop_end 秒)。"""
+    total = sum(d for _, d in parts)
+    n = int(round(total * sr))
+    rng = np.random.default_rng(_seed("final:" + name))
+    F, BW, A = _formant_tracks(parts, n, sr)
+    src = _glottal_source(n, f0, sr)
+    voiced = _cascade(src, F, BW, sr)
+    voiced = np.diff(voiced, prepend=voiced[0])          # 唇辐射（+6 dB/oct）
+    noise = _cascade(rng.standard_normal(n), F, BW, sr)
+    noise = np.diff(noise, prepend=noise[0])
+    noise *= (rms(voiced) + 1e-12) / (rms(noise) + 1e-12) * db_to_lin(-26.0)  # 气声
+    y = (voiced + noise) * A
+    fade(y, int(0.008 * sr), int(0.030 * sr))
+    y *= 0.12 / (rms(y) + 1e-12)                          # 统一 RMS
+
+    # 循环区间：取最长的一段（主元音）去掉两端过渡
+    primary = max(parts, key=lambda p: p[1])
+    p0 = sum(d for _, d in parts[: parts.index(primary)])
+    p1 = p0 + primary[1]
+    margin = 0.15
+    ls = p0 + margin
+    le = p1 - margin
+    if le - ls < 0.12:  # 兜底
+        mid = (p0 + p1) / 2.0
+        ls, le = mid - 0.08, mid + 0.08
+    n_periods = max(2, round((le - ls) * f0))
+    le = ls + n_periods / f0                             # 循环长度取整数个周期，避免接缝爆音
+    return y, float(ls), float(min(le, total - 1e-3))
+
+
+def synth_initial(name: str, spec: dict, f0: float = DEFAULT_F0, sr: int = SR) -> np.ndarray:
+    rng = np.random.default_rng(_seed("init:" + name))
+    kind = spec["kind"]
+    dur = spec["dur"]
+    n = int(round(dur * sr))
+    t = np.arange(n) / sr
+
+    if kind == "voiced":
+        src = _glottal_source(n, f0, sr)
+        F = np.tile(np.asarray(spec["f"], dtype=float)[:, None], (1, n))
+        BW = np.tile(np.asarray(spec["bw"], dtype=float)[:, None], (1, n))
+        y = _cascade(src, F, BW, sr)
+        y = np.diff(y, prepend=y[0])
+        if spec.get("noise", 0.0) > 0:
+            nz = _cascade(rng.standard_normal(n), F, BW, sr)
+            nz = np.diff(nz, prepend=nz[0])
+            nz *= (rms(y) + 1e-12) / (rms(nz) + 1e-12)
+            y = y + spec["noise"] * nz
+        y *= spec.get("amp", 1.0)
+        fade(y, int(0.006 * sr), int(0.012 * sr))
+        y *= spec["rms"] / (rms(y) + 1e-12)
+        return y
+
+    def noise_band(dur_s, fc, bw):
+        m = max(8, int(round(dur_s * sr)))
+        nz = rng.standard_normal(m)
+        b, a = biquad("bandpass", sr, fc, max(0.3, fc / bw))
+        nz = filt(nz, b, a)
+        return nz / (rms(nz) + 1e-12)
+
+    y = np.zeros(n)
+    if kind == "stop":
+        nb = int(round(spec["burst_dur"] * sr))
+        b0 = int(round(spec["closure"] * sr))
+        burst = noise_band(spec["burst_dur"], spec["burst_fc"], spec["burst_bw"]) * np.linspace(0.2, 1.0, nb) ** 2
+        i1 = min(n, b0 + nb)
+        y[b0:i1] += 0.35 * burst[: i1 - b0]
+        na = max(8, int(round(spec["asp_dur"] * sr)))
+        i1 = min(n, b0 + nb + na)
+        asp = noise_band(spec["asp_dur"], 1400.0, 2400.0) * np.exp(-np.linspace(0, 3.5, na))
+        y[b0 + nb:i1] += spec["asp_rms"] / 0.1 * 0.22 * asp[: i1 - (b0 + nb)]
+    elif kind == "affric":
+        nb = int(round(spec["burst_dur"] * sr))
+        burst = noise_band(spec["burst_dur"], spec["burst_fc"], spec["burst_bw"]) * np.linspace(0.4, 1.0, nb) ** 2
+        y[: min(n, nb)] += 0.30 * burst[: min(n, nb)]
+        nf = int(round(spec["fric_dur"] * sr))
+        fric = noise_band(spec["fric_dur"], spec["fc"], spec["bw"])
+        env = np.ones(nf)
+        env[: int(0.012 * sr)] = np.sin(np.linspace(0, np.pi / 2, int(0.012 * sr))) ** 2
+        env[-int(0.010 * sr):] = np.cos(np.linspace(0, np.pi / 2, int(0.010 * sr))) ** 2
+        fric = fric * env
+        i1 = min(n, nb + nf)
+        y[nb:i1] += fric[: i1 - nb] * 0.9
+    elif kind == "fric":
+        nz = noise_band(dur, spec["fc"], spec["bw"])
+        env = np.ones(n)
+        a = int(0.012 * sr)
+        env[:a] = np.sin(np.linspace(0, np.pi / 2, a)) ** 2
+        env[-a:] = np.cos(np.linspace(0, np.pi / 2, a)) ** 2
+        y = nz * env
+    else:
+        raise ValueError(kind)
+
+    fade(y, int(0.002 * sr), int(0.008 * sr))
+    y *= spec.get("rms", 0.07) / (rms(y) + 1e-12)
+    # 限制爆破音尖峰，避免比元音峰值还高出一倍多
+    pk = np.abs(y).max()
+    if pk > 0.35:
+        y *= 0.35 / pk
+    return y
+
+
+# ----------------------------------------------------------------------------
+# 构建 / 加载
+# ----------------------------------------------------------------------------
+def build_voicebank(out_dir: str, f0: float = DEFAULT_F0, sr: int = SR) -> dict:
+    os.makedirs(os.path.join(out_dir, "finals"), exist_ok=True)
+    os.makedirs(os.path.join(out_dir, "initials"), exist_ok=True)
+    manifest = {"sr": sr, "f0": float(f0), "finals": {}, "initials": {}}
+
+    for name, parts in FINAL_PARTS.items():
+        y, ls, le = synth_final(name, parts, f0, sr)
+        rel = f"finals/{name}.wav"
+        write_wav(os.path.join(out_dir, rel), y, sr, bits=16)
+        manifest["finals"][name] = dict(file=rel, dur=round(len(y) / sr, 4),
+                                        loop_start=round(ls, 4), loop_end=round(le, 4))
+    for name, spec in INITIAL_SPECS.items():
+        y = synth_initial(name, spec, f0, sr)
+        rel = f"initials/{name}.wav"
+        write_wav(os.path.join(out_dir, rel), y, sr, bits=16)
+        manifest["initials"][name] = dict(file=rel, dur=round(len(y) / sr, 4),
+                                          voiced=(spec["kind"] == "voiced"), kind=spec["kind"])
+
+    with open(os.path.join(out_dir, "manifest.json"), "w", encoding="utf-8") as fh:
+        json.dump(manifest, fh, ensure_ascii=False, indent=1)
+    return manifest
+
+
+class Voicebank:
+    def __init__(self, bank_dir: str):
+        path = os.path.join(bank_dir, "manifest.json")
+        with open(path, "r", encoding="utf-8") as fh:
+            self.manifest = json.load(fh)
+        self.dir = bank_dir
+        self.sr = int(self.manifest["sr"])
+        self.f0 = float(self.manifest["f0"])
+        self.finals = {}
+        for name, info in self.manifest["finals"].items():
+            x, sr = _read_mono(os.path.join(bank_dir, info["file"]))
+            if sr != self.sr:
+                raise ValueError(f"voicebank sample rate mismatch in {info['file']}: {sr} != {self.sr}")
+            self.finals[name] = dict(x=x, dur=len(x) / sr, loop_start=info["loop_start"], loop_end=info["loop_end"])
+        self.initials = {}
+        for name, info in self.manifest["initials"].items():
+            x, sr = _read_mono(os.path.join(bank_dir, info["file"]))
+            self.initials[name] = dict(x=x, dur=len(x) / sr, voiced=bool(info["voiced"]), kind=info.get("kind", ""))
+
+    def summary(self) -> str:
+        return (f"voicebank: {self.dir}\n  sr={self.sr} Hz  f0={self.f0:.2f} Hz\n"
+                f"  finals({len(self.finals)}): {' '.join(self.finals)}\n"
+                f"  initials({len(self.initials)}): {' '.join(self.initials)}")
+
+
+def _read_mono(path: str):
+    from .dsp import read_wav
+    x, sr = read_wav(path)
+    return x.mean(axis=1), sr
