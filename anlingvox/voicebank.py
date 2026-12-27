@@ -33,6 +33,7 @@ VOWEL_TARGETS = {
     "i":  dict(f=[300, 2450, 3200, 4000, 5100], bw=[55, 110, 180, 230, 360], amp=0.95),
     "u":  dict(f=[340, 760, 2600, 3700, 4800],  bw=[65, 95, 160, 220, 340],  amp=0.95),
     "v":  dict(f=[300, 2050, 2550, 3800, 5000], bw=[55, 105, 165, 230, 350], amp=0.95),  # ü [y]
+    "ee": dict(f=[600, 1750, 2700, 3900, 4800], bw=[85, 120, 170, 230, 340], amp=0.98),  # ê [ɛ]：ie / ian / üe / üan 的元音
     "er": dict(f=[520, 1400, 1900, 3600, 4700], bw=[85, 120, 170, 230, 330], amp=1.00),
     "ii": dict(f=[380, 1450, 2750, 3850, 4900], bw=[80, 120, 170, 230, 340], amp=0.95),  # 舌尖元音
     "n":  dict(f=[280, 1550, 2700, 3800, 4700], bw=[130, 220, 320, 320, 340], amp=0.55),  # 前鼻尾
@@ -64,10 +65,10 @@ FINAL_PARTS = {
     "ong": [("o", 0.95), ("ng", 0.30)],
     # i 介音
     "ia":   [("i", 0.20), ("a", 1.00)],
-    "ie":   [("i", 0.20), ("e", 1.00)],
+    "ie":   [("i", 0.20), ("ee", 1.00)],     # i + ê [iɛ]
     "iao":  [("i", 0.18), ("a", 0.75), ("u", 0.30)],
     "iu":   [("i", 0.20), ("o", 0.70), ("u", 0.30)],
-    "ian":  [("i", 0.20), ("e", 0.80), ("n", 0.30)],
+    "ian":  [("i", 0.20), ("ee", 0.80), ("n", 0.30)],   # i + ê + n [iɛn]
     "in":   [("i", 0.95), ("n", 0.30)],
     "iang": [("i", 0.20), ("a", 0.80), ("ng", 0.30)],
     "ing":  [("i", 0.95), ("ng", 0.30)],
@@ -82,8 +83,8 @@ FINAL_PARTS = {
     "uang": [("u", 0.20), ("a", 0.75), ("ng", 0.30)],
     "ueng": [("u", 0.20), ("e", 0.75), ("ng", 0.30)],
     # ü 介音
-    "ve":  [("v", 0.25), ("e", 0.95)],
-    "van": [("v", 0.20), ("e", 0.75), ("n", 0.30)],
+    "ve":  [("v", 0.25), ("ee", 0.95)],     # ü + ê [yɛ]
+    "van": [("v", 0.20), ("ee", 0.75), ("n", 0.30)],    # ü + ê + n [yɛn]
     "vn":  [("v", 0.95), ("n", 0.30)],
 }
 
@@ -165,13 +166,16 @@ def _seed(name: str) -> int:
     return zlib.crc32(name.encode("utf-8")) & 0x7FFFFFFF
 
 
+GLOTTAL_TILT = 1.75   # 声门源谐波幅度 1/k^p（p=2 是 -12 dB/oct；调小一点更亮、更像真唱的高频谐波）
+
+
 def _glottal_source(n: int, f0: float, sr: int = SR) -> np.ndarray:
-    """声门脉冲源：谐波幅度 1/k²（-12 dB/oct），同相位叠加成脉冲。"""
+    """声门脉冲源：谐波幅度 1/k^GLOTTAL_TILT，同相位叠加。"""
     t = np.arange(n) / sr
     kmax = max(1, int(0.45 * sr / f0))
     y = np.zeros(n)
     for k in range(1, kmax + 1):
-        y += (1.0 / (k * k)) * np.cos(2.0 * np.pi * k * f0 * t)
+        y += (1.0 / (k ** GLOTTAL_TILT)) * np.cos(2.0 * np.pi * k * f0 * t)
     y -= y.mean()
     return y
 
@@ -378,7 +382,8 @@ def synth_initial(name: str, spec: dict, f0: float = DEFAULT_F0, sr: int = SR, v
 def spec_signature(f0: float = DEFAULT_F0, breath_db: float = BREATH_NOISE_DB) -> str:
     """声库生成参数的签名：合成器改了音色/声母参数后，旧的内置声库能自动发现并重建。"""
     key = repr((FINAL_PARTS, INITIAL_SPECS, VOWEL_TARGETS, float(breath_db), float(f0), INITIAL_VARIANTS,
-                COART_TARGETS, COART_END_CLASS, COART_INITIAL_CLASS, COART_HEAD_S, COART_TAU))
+                COART_TARGETS, COART_END_CLASS, COART_INITIAL_CLASS, COART_HEAD_S, COART_TAU,
+                GLOTTAL_TILT))
     return f"{zlib.crc32(key.encode('utf-8')):08x}"
 
 
