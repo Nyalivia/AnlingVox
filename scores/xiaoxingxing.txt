@@ -1,0 +1,47 @@
+# 示例乐谱：公有领域旋律《小星星》（Ah! vous dirai-je, maman，18 世纪法国民谣）
+# 42 个音符，用 "la" 演唱。运行：python -m anlingvox sing scores/xiaoxingxing.txt -o out/xiaoxingxing.wav
+!tempo 120
+!vibrato 0.35
+
+C4/1 la
+C4/1 la
+G4/1 la
+G4/1 la
+A4/1 la
+A4/1 la
+G4/2 la
+F4/1 la
+F4/1 la
+E4/1 la
+E4/1 la
+D4/1 la
+D4/1 la
+C4/2 la
+G4/1 la
+G4/1 la
+F4/1 la
+F4/1 la
+E4/1 la
+E4/1 la
+D4/2 la
+G4/1 la
+G4/1 la
+F4/1 la
+F4/1 la
+E4/1 la
+E4/1 la
+D4/2 la
+C4/1 la
+C4/1 la
+G4/1 la
+G4/1 la
+A4/1 la
+A4/1 la
+G4/2 la
+F4/1 la
+F4/1 la
+E4/1 la
+E4/1 la
+D4/1 la
+D4/1 la
+C4/2 la
