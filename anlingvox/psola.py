@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .dsp import SR
+from .dsp import SR, rms
 
 
 def make_time_map(dur: float, length: float, loop_start: float, loop_end: float):
@@ -46,7 +46,7 @@ def make_time_map(dur: float, length: float, loop_start: float, loop_end: float)
             if len(rest):
                 if rem > 1e-6:
                     # 最后一个不完整的循环：从 loop_end-rem 线性走到 loop_end
-                    uu[~full] = (loop_end - rem) + rest * (rem / max(rem, 1e-9))
+                    uu[~full] = (loop_end - rem) + rest
                 else:
                     uu[~full] = loop_end
             out[m_nuc] = uu
@@ -62,47 +62,65 @@ def psola(x: np.ndarray, f0_src: float, dur: float, f0_fn, u_fn, sr: int = SR):
     u_fn(t)  -> 秒   输出时间 → 源时间 的映射（见 make_time_map）
     """
     P = sr / f0_src                         # 源基音周期（采样）
-    Lw = int(round(2 * P))                  # 2 个周期的 Hann 窗
-    win = np.hanning(Lw)
+
+    # 输出颗粒中心：间隔 = 目标周期
+    centers = []
+    t = 0.0
+    while t < dur:
+        centers.append(t)
+        step = 1.0 / float(f0_fn(t))
+        t += max(step, 24.0 / sr)            # 1 个周期至少 24 采样，防呆
+    centers = np.asarray(centers)
+    if len(centers) == 0:
+        return np.zeros(int(round(dur * sr)))
+
+    # 颗粒窗长：至少 2 个源周期；并且 ≥ 2.1 × 最大输出间距，
+    # 这样 Hann 窗之和才是常数（否则降调时颗粒重叠不足，会有 f0 频率的幅度纹波 = 粗糙的嗡嗡声）。
+    if len(centers) > 1:
+        max_step = float(np.max(np.diff(centers))) * sr
+        avg_step0 = (centers[-1] - centers[0]) / (len(centers) - 1) * sr
+    else:
+        max_step = avg_step0 = sr / float(f0_fn(0.0))
+    n_per = max(2, int(np.ceil(2.1 * max_step / P)))
+    Lw = int(round(n_per * P))              # 整数个源周期，保证颗粒之间相位兼容
     half = Lw // 2
+    win = np.hanning(Lw)
     pad = Lw
     xp = np.concatenate([np.zeros(pad), x, np.zeros(pad)])
 
     n_out = int(round(dur * sr)) + Lw + 4
     out = np.zeros(n_out)
 
-    # 输出颗粒中心：间隔 = 目标周期
-    centers = []
-    t = 0.0
-    n_src = len(xp)
-    while t < dur:
-        centers.append(t)
-        step = 1.0 / float(f0_fn(t))        # 目标周期（秒）
-        t += max(step, 24.0 / sr)            # 1 个周期至少 24 采样，防呆
-    centers = np.asarray(centers)
-    if len(centers) == 0:
-        return np.zeros(int(round(dur * sr)))
-
     us = u_fn(centers)
     marks = np.round(us * sr / P).astype(int)        # 取最近的源基音标记
 
     for tc, k in zip(centers, marks):
-        c = k * P + pad
-        i0 = int(round(c - half))
-        if i0 < 0 or i0 + Lw > n_src:
+        c = k * P + pad - half                      # 颗粒在 xp 里的起点（浮点，做亚采样插值）
+        if c < 0 or c + Lw >= len(xp) - 1:
             continue
-        j0 = int(round(tc * sr)) - half
-        a = max(j0, 0)
-        b = min(j0 + Lw, n_out)
-        if b <= a:
-            continue
-        out[a:b] += xp[i0:i0 + Lw][a - j0:b - j0] * win[a - j0:b - j0]
+        base = int(np.floor(c))
+        frac = c - base
+        grain = ((1.0 - frac) * xp[base:base + Lw] + frac * xp[base + 1:base + Lw + 1]) * win
+        # 输出位置也按亚采样精度放置（线性插值到相邻整数采样）：
+        # 如果四舍五入到整数采样，颗粒位置 ±0.5 采样的抖动会在每个谐波周围产生宽带边带 = "呲呲" 底噪。
+        jf = tc * sr - half
+        b = int(np.floor(jf))
+        f = jf - b
+        for off, wgt in ((b, 1.0 - f), (b + 1, f)):
+            if wgt <= 0.0:
+                continue
+            a = max(off, 0)
+            e = min(off + Lw, n_out)
+            if e > a:
+                out[a:e] += wgt * grain[a - off:e - off]
 
-    # 重叠补偿：Hann 窗在间隔 Δ 上的叠加增益 ≈ P/Δ
-    if len(centers) > 1:
-        avg_step = (centers[-1] - centers[0]) / (len(centers) - 1) * sr
-        out *= avg_step / P
-    return out[: int(round(dur * sr))]
+    # 重叠补偿（Hann 窗在间隔 Δ 上的叠加增益 ≈ (Lw/2)/Δ），再按源采样 RMS 归一，保证各音高响度一致
+    out *= 2.0 * avg_step0 / Lw
+    out = out[: int(round(dur * sr))]
+    r = rms(out)
+    if r > 1e-9:
+        out *= rms(x) / r
+    return out
 
 
 def identity_map(length: float, dur: float):

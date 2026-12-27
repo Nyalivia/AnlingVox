@@ -17,6 +17,9 @@ from scipy import signal
 from .dsp import SR, biquad, db_to_lin, fade, filt, rms, resonator_coeffs, write_wav
 
 DEFAULT_F0 = 392.0  # G4
+# 韵母采样里混入的气声噪声电平（相对发出声的 RMS，dB）。
+# 太大（如 -26 dB）会被 PSOLA 和后期的高频提升放大成"呲呲"的底噪，-36 dB 听感上有气声但不吵。
+BREATH_NOISE_DB = -36.0
 
 # ----------------------------------------------------------------------------
 # 音色目标：元音/鼻尾的共振峰 (F1..F4)、带宽、幅度
@@ -192,7 +195,7 @@ def synth_final(name: str, parts, f0: float = DEFAULT_F0, sr: int = SR):
     voiced = np.diff(voiced, prepend=voiced[0])          # 唇辐射（+6 dB/oct）
     noise = _cascade(rng.standard_normal(n), F, BW, sr)
     noise = np.diff(noise, prepend=noise[0])
-    noise *= (rms(voiced) + 1e-12) / (rms(noise) + 1e-12) * db_to_lin(-26.0)  # 气声
+    noise *= (rms(voiced) + 1e-12) / (rms(noise) + 1e-12) * db_to_lin(BREATH_NOISE_DB)  # 气声
     y = (voiced + noise) * A
     fade(y, int(0.008 * sr), int(0.030 * sr))
     y *= 0.12 / (rms(y) + 1e-12)                          # 统一 RMS
