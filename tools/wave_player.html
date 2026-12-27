@@ -112,7 +112,8 @@
 
   // ---------- 解码 ----------
   async function decodeUrl(url) {
-    const resp = await fetch(url);
+    // 加时间戳绕过浏览器缓存（重渲后同名文件立刻生效）
+    const resp = await fetch(url + (url.includes("?") ? "&" : "?") + "t=" + Date.now(), {cache: "no-store"});
     if (!resp.ok) throw new Error("HTTP " + resp.status);
     const ab = await resp.arrayBuffer();
     if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
