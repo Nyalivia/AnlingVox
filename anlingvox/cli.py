@@ -119,7 +119,7 @@ def _run_render(text: str, args, out_path: str):
         st = normalize_peak(np.stack([mono, mono], axis=1), -1.0)
     else:
         pp = PostParams(drive=args.drive, chorus_mix=args.chorus, reverb_mix=args.reverb,
-                        formant_shift=args.formant_shift)
+                        formant_shift=args.formant_shift, deess=not args.no_deess)
         st = post_chain(mono, vb.sr, pp)
 
     out_dir = os.path.dirname(out_path) or "."
@@ -210,6 +210,7 @@ def _add_render_opts(p):
     p.add_argument("--master-drive-db", type=float, default=2.0, help="混音进限幅器前的推量")
     p.add_argument("--vocal-stem", default=None, help="处理后的人声轨另存到这个路径")
     p.add_argument("--no-post", action="store_true", help="跳过后期处理链")
+    p.add_argument("--no-deess", action="store_true", help="关掉动态齿音抑制（去齿音）")
     p.add_argument("--tempo", type=float, default=None, help="覆盖乐谱/MIDI 的 tempo")
     p.add_argument("--vibrato", type=float, default=0.35, help="颤音深度（半音）")
     p.add_argument("--formant-shift", type=float, default=1.0, help="共振峰偏移系数（>1 更嫩，<1 更熟）")

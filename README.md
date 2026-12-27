@@ -5,7 +5,7 @@
 - **拼接式合成**：声库是一堆「声母 / 韵母」采样（wav + manifest.json），唱一句就是把声母和韵母拼起来。
 - **TD-PSOLA 变调变速**：韵母采样按目标音高轨迹重排颗粒，任意音高、任意时长，共振峰保持不变（升调不花栗鼠）。
 - **人声化音高曲线**：滑音（portamento）、颤音（vibrato）、句首上滑（scoop）、微漂移。
-- **后期处理链**：高通 → EQ → 共振峰偏移（角色化）→ 压缩 → 饱和 → 立体声合唱 → 卷积混响 → 前视限幅 → 与伴奏混音。
+- **后期处理链**：高通 → EQ → 共振峰偏移（角色化）→ 压缩 → 饱和 → **去齿音（de-esser）** → 立体声合唱 → 卷积混响 → 前视限幅 → 与伴奏混音。
 - **纯 numpy + scipy**，48 kHz。
 
 ## 快速开始（开箱即用）
@@ -83,7 +83,7 @@ R/1
 
 - **37 个韵母**：`a o e i u v er ii ai ei ao ou an en ang eng ong ia ie iao iu ian in iang ing iong ua uo uai ui uan un uang ueng ve van vn`
   （`v` = ü，`ii` = 舌尖元音）。复韵母用一组元音目标按时间滑动（时变级联共振峰），带入声门脉冲源 + 气声，整段合成一个采样；每个采样带一个稳态循环区（整数个周期，循环无缝）。
-- **21 个声母**：`b p m f d t n l g k h j q x zh ch sh r z c s`。塞音/塞擦音/擦音用带通噪声 + 爆破/送气包络区分不送气/送气；`m n l r` 是浊辅音，用共振峰合成。
+- **21 个声母**：`b p m f d t n l g k h j q x zh ch sh r z c s`。塞音/塞擦音/擦音用带通噪声 + 爆破/送气包络区分不送气/送气；`m n l r` 是浊辅音，用共振峰合成。每个清声母有 3 个噪声变体（`initials/<声母>_1/_2.wav`），渲染时随机选一个并做 ±6% 时间伸缩，避免每个字都是同一段噪声。
 - 所有采样按同一个基频合成（默认 G4 = 392 Hz），`manifest.json` 记录 `f0 / dur / loop_start / loop_end / voiced`。
 - 元音里的**气声**（呼吸噪声层）：白噪声经同一套共振峰后，再做 4 阶 3.5 kHz 低通整形（让气声集中在元音音色附近、高频滚降），电平由 `--breath-db` 控制（默认 −36 dB 相对发出声；−50 几乎无气声，−30 更沙哑）。
 - **换成自己的录音**：只要 wav 和 manifest 结构一致（`finals/<韵母>.wav`、`initials/<声母>.wav`），改 `manifest.json` 里对应的 `f0` / 循环区间即可，合成器只读 manifest；并在 manifest 里写 `"source": "custom"`，防止内置声库的参数签名检查把它当成旧版内置声库自动重建。
@@ -98,6 +98,7 @@ python -m anlingvox render 乐谱.txt -o out/x.wav [选项]
   --vocal-gain-db -3       人声 RMS 相对伴奏 RMS
   --vocal-stem PATH        另存人声轨
   --no-post                跳过后期链
+  --no-deess               关掉动态齿音抑制（去齿音）
   --vibrato 0.35           颤音深度（半音）
   --formant-shift 1.0      >1 共振峰上移（更嫩），<1 下移（更熟）
   --reverb 0.22 --chorus 0.18 --drive 1.6

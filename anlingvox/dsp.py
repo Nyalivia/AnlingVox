@@ -330,6 +330,32 @@ def limiter(x, sr=SR, ceiling_db=-1.0, lookahead_ms=5.0, release_ms=120.0):
     return y
 
 
+def de_esser(x, sr=SR, band=(5000.0, 11000.0), threshold_db=-28.0, ratio=6.0,
+             attack_ms=0.5, release_ms=30.0, max_reduction_db=14.0):
+    """动态齿音抑制：band 频段 1 ms 包络超过 threshold 的部分按 ratio 压下去（增益只作用在该频段）。"""
+    x = np.asarray(x, dtype=np.float64)
+    sos = signal.butter(4, band, "bandpass", fs=sr, output="sos")
+    hi = signal.sosfiltfilt(sos, x)
+    hop = max(1, int(0.001 * sr))
+    n = len(hi)
+    nb = n // hop
+    e = np.sqrt((hi[: nb * hop].reshape(nb, hop) ** 2).mean(1) + 1e-18)
+    edb = 20.0 * np.log10(e + 1e-9)
+    over = np.maximum(edb - threshold_db, 0.0)
+    red = -np.minimum(max_reduction_db, over * (1.0 - 1.0 / ratio))
+    g = np.empty(nb)
+    st = 0.0
+    a_att = np.exp(-1.0 / max(attack_ms, 1e-3))
+    a_rel = np.exp(-1.0 / release_ms)
+    for i in range(nb):
+        tgt = red[i]
+        st = tgt + (st - tgt) * (a_att if tgt < st else a_rel)
+        g[i] = st
+    gs = np.interp(np.arange(n), (np.arange(nb) + 0.5) * hop, g)
+    gain = 10.0 ** (gs / 20.0)
+    return (x - hi) + hi * gain
+
+
 def normalize_peak(x, peak_db=-1.0):
     p = np.abs(x).max()
     if p < 1e-9:

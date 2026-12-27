@@ -74,6 +74,15 @@ def render_note(note, vb, p: SingParams, prev_midi, rng):
         raise KeyError(f"韵母 '{fin_name}' 不在声库里（歌词 {note.lyric!r}）")
     fin = vb.finals[fin_name]
     ini = vb.initials.get(ini_name) if ini_name else None
+    if ini is not None:
+        # 每个清声母有多个噪声变体（3 个），每次随机挑一个，再随机做 ±6% 的时间伸缩，
+        # 避免所有字都是逐样本相同的同一段“嘶”（真人每次发的齿音都不会一模一样）
+        xs = ini.get("xs") or [ini["x"]]
+        cx = xs[int(rng.integers(len(xs)))]
+        if not ini.get("voiced"):
+            st = float(rng.uniform(0.94, 1.06))
+            cx = np.interp(np.arange(int(len(cx) * st)) / st, np.arange(len(cx)), cx)
+        ini = dict(ini, x=cx)
 
     # 声母时长
     cons = 0.0

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy import signal
 
-from .dsp import (SR, biquad, chorus, compressor, db_to_lin, filt, formant_shift, limiter, make_reverb_ir,
+from .dsp import (SR, biquad, chorus, compressor, db_to_lin, de_esser, filt, formant_shift, limiter, make_reverb_ir,
                   normalize_peak, normalize_rms, read_wav, reverb, rms)
 
 
@@ -22,6 +22,8 @@ class PostParams:
     formant_shift: float = 1.0    # >1 共振峰上移（更“嫩”），<1 下移（更“熟”）
     vocal_rms_in: float = -20.0   # 进链前的 RMS 归一化电平
     chorus_on: bool = True
+    deess: bool = True            # 动态齿音抑制（6–9 kHz 突发压掉 8–12 dB）
+    deess_threshold_db: float = -28.0
 
 
 def post_chain(mono: np.ndarray, sr: int = SR, p: PostParams | None = None) -> np.ndarray:
@@ -52,6 +54,11 @@ def post_chain(mono: np.ndarray, sr: int = SR, p: PostParams | None = None) -> n
     if p.saturate and p.drive > 0:
         x = np.tanh(p.drive * x) / p.drive
         x = normalize_rms(x, -18.0)
+
+    # 5.5) 去齿音：s/sh/c/ch/z/zh/x/j/q 的噪声突发原本只比元音低 ~10 dB，
+    #      经压缩（把元音压下去、补偿再抬起来）和 9 kHz 高架提升后几乎和元音一样响 → 每个字一声"呲"。
+    if p.deess:
+        x = de_esser(x, sr, threshold_db=p.deess_threshold_db)
 
     # 6) 立体声合唱
     if p.chorus_on and p.chorus_mix > 0:

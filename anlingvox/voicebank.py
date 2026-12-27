@@ -220,8 +220,11 @@ def synth_final(name: str, parts, f0: float = DEFAULT_F0, sr: int = SR, breath_d
     return y, float(ls), float(min(le, total - 1e-3))
 
 
-def synth_initial(name: str, spec: dict, f0: float = DEFAULT_F0, sr: int = SR) -> np.ndarray:
-    rng = np.random.default_rng(_seed("init:" + name))
+INITIAL_VARIANTS = 3   # 每个清声母的噪声素材变体数（避免每个字都是逐样本同一段噪声）
+
+
+def synth_initial(name: str, spec: dict, f0: float = DEFAULT_F0, sr: int = SR, variant: int = 0) -> np.ndarray:
+    rng = np.random.default_rng(_seed(f"init:{name}:{variant}"))
     kind = spec["kind"]
     dur = spec["dur"]
     n = int(round(dur * sr))
@@ -268,15 +271,16 @@ def synth_initial(name: str, spec: dict, f0: float = DEFAULT_F0, sr: int = SR) -
         nf = int(round(spec["fric_dur"] * sr))
         fric = noise_band(spec["fric_dur"], spec["fc"], spec["bw"])
         env = np.ones(nf)
-        env[: int(0.012 * sr)] = np.sin(np.linspace(0, np.pi / 2, int(0.012 * sr))) ** 2
-        env[-int(0.010 * sr):] = np.cos(np.linspace(0, np.pi / 2, int(0.010 * sr))) ** 2
+        ra = max(8, int(min(0.016, 0.35 * spec["fric_dur"]) * sr))   # 渐起/渐落（原来固定 12/10 ms，边缘太硬）
+        env[:ra] = np.sin(np.linspace(0, np.pi / 2, ra)) ** 2
+        env[-ra:] = np.cos(np.linspace(0, np.pi / 2, ra)) ** 2
         fric = fric * env
         i1 = min(n, nb + nf)
         y[nb:i1] += fric[: i1 - nb] * 0.9
     elif kind == "fric":
         nz = noise_band(dur, spec["fc"], spec["bw"])
         env = np.ones(n)
-        a = int(0.012 * sr)
+        a = max(8, int(min(0.022, 0.35 * dur) * sr))                 # 22 ms 的柔和渐起渐落（自然齿音 10–30 ms）
         env[:a] = np.sin(np.linspace(0, np.pi / 2, a)) ** 2
         env[-a:] = np.cos(np.linspace(0, np.pi / 2, a)) ** 2
         y = nz * env
@@ -297,7 +301,7 @@ def synth_initial(name: str, spec: dict, f0: float = DEFAULT_F0, sr: int = SR) -
 # ----------------------------------------------------------------------------
 def spec_signature(f0: float = DEFAULT_F0, breath_db: float = BREATH_NOISE_DB) -> str:
     """声库生成参数的签名：合成器改了音色/声母参数后，旧的内置声库能自动发现并重建。"""
-    key = repr((FINAL_PARTS, INITIAL_SPECS, VOWEL_TARGETS, float(breath_db), float(f0)))
+    key = repr((FINAL_PARTS, INITIAL_SPECS, VOWEL_TARGETS, float(breath_db), float(f0), INITIAL_VARIANTS))
     return f"{zlib.crc32(key.encode('utf-8')):08x}"
 
 
@@ -314,11 +318,16 @@ def build_voicebank(out_dir: str, f0: float = DEFAULT_F0, sr: int = SR, breath_d
         manifest["finals"][name] = dict(file=rel, dur=round(len(y) / sr, 4),
                                         loop_start=round(ls, 4), loop_end=round(le, 4))
     for name, spec in INITIAL_SPECS.items():
-        y = synth_initial(name, spec, f0, sr)
-        rel = f"initials/{name}.wav"
-        write_wav(os.path.join(out_dir, rel), y, sr, bits=16)
-        manifest["initials"][name] = dict(file=rel, dur=round(len(y) / sr, 4),
-                                          voiced=(spec["kind"] == "voiced"), kind=spec["kind"])
+        voiced = spec["kind"] == "voiced"
+        nvar = 1 if voiced else INITIAL_VARIANTS
+        rels = []
+        for v in range(nvar):
+            y = synth_initial(name, spec, f0, sr, variant=v)
+            rel = f"initials/{name}.wav" if v == 0 else f"initials/{name}_{v}.wav"
+            write_wav(os.path.join(out_dir, rel), y, sr, bits=16)
+            rels.append(rel)
+        manifest["initials"][name] = dict(file=rels[0], variants=rels, dur=round(len(y) / sr, 4),
+                                          voiced=voiced, kind=spec["kind"])
 
     with open(os.path.join(out_dir, "manifest.json"), "w", encoding="utf-8") as fh:
         json.dump(manifest, fh, ensure_ascii=False, indent=1)
@@ -341,8 +350,9 @@ class Voicebank:
             self.finals[name] = dict(x=x, dur=len(x) / sr, loop_start=info["loop_start"], loop_end=info["loop_end"])
         self.initials = {}
         for name, info in self.manifest["initials"].items():
-            x, sr = _read_mono(os.path.join(bank_dir, info["file"]))
-            self.initials[name] = dict(x=x, dur=len(x) / sr, voiced=bool(info["voiced"]), kind=info.get("kind", ""))
+            xs = [_read_mono(os.path.join(bank_dir, f))[0] for f in (info.get("variants") or [info["file"]])]
+            x = xs[0]
+            self.initials[name] = dict(x=x, xs=xs, dur=len(x) / sr, voiced=bool(info["voiced"]), kind=info.get("kind", ""))
 
     def summary(self) -> str:
         return (f"voicebank: {self.dir}\n  sr={self.sr} Hz  f0={self.f0:.2f} Hz\n"
