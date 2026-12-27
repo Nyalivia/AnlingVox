@@ -18,6 +18,27 @@ def make_time_map(dur: float, length: float, loop_start: float, loop_end: float)
     loop_len = loop_end - loop_start
 
     if dur < head + tail + 0.03:
+        # 短音符：整体压缩。但采样自带的首尾淡入淡出段必须原速保留，
+        # 否则 30 ms 的淡出会被压到 2–3 ms = 一下子切断 = 每字末尾“呲”的爆音。
+        h = min(0.012, head)                 # 采样开头淡入段
+        t_end = min(0.035, tail)             # 采样结尾淡出段
+        if dur > h + t_end + 0.01:
+            mid_out = dur - h - t_end
+            mid_src = length - h - t_end
+
+            def u_short(t):
+                t = np.asarray(t, dtype=float)
+                out = np.empty_like(t)
+                m1 = t < h
+                m3 = t > dur - t_end
+                m2 = ~(m1 | m3)
+                out[m1] = t[m1]
+                out[m2] = h + (t[m2] - h) * (mid_src / mid_out)
+                out[m3] = (length - t_end) + (t[m3] - (dur - t_end))
+                return np.clip(out, 0.0, length)
+
+            return u_short
+
         def u_lin(t):
             return np.clip(np.asarray(t, dtype=float) / dur, 0.0, 1.0) * length
         return u_lin
@@ -74,15 +95,15 @@ def psola(x: np.ndarray, f0_src: float, dur: float, f0_fn, u_fn, sr: int = SR):
     if len(centers) == 0:
         return np.zeros(int(round(dur * sr)))
 
-    # 颗粒窗长：至少 2 个源周期；并且 ≥ 2.1 × 最大输出间距，
-    # 这样 Hann 窗之和才是常数（否则降调时颗粒重叠不足，会有 f0 频率的幅度纹波 = 粗糙的嗡嗡声）。
+    # 颗粒窗固定 2 个源周期（经典 TD-PSOLA）：
+    # 窗太长（之前按间距自适应加到 3–4 个周期）会让窗谱主瓣变窄，降调时输出的一些谐波正好落在谱零点上
+    # （实测 220 Hz 的基波掉到 −28 dB → 听起来高八度）；所以窗长不放大，
+    # 降调时 Hann 窗叠加不匀（f0 频率的幅度纹波）改成用窗和归一（wsum）来校正。
     if len(centers) > 1:
-        max_step = float(np.max(np.diff(centers))) * sr
         avg_step0 = (centers[-1] - centers[0]) / (len(centers) - 1) * sr
     else:
-        max_step = avg_step0 = sr / float(f0_fn(0.0))
-    n_per = max(2, int(np.ceil(2.1 * max_step / P)))
-    Lw = int(round(n_per * P))              # 整数个源周期，保证颗粒之间相位兼容
+        avg_step0 = sr / float(f0_fn(0.0))
+    Lw = int(round(2 * P))
     half = Lw // 2
     win = np.hanning(Lw)
     pad = Lw
@@ -90,6 +111,7 @@ def psola(x: np.ndarray, f0_src: float, dur: float, f0_fn, u_fn, sr: int = SR):
 
     n_out = int(round(dur * sr)) + Lw + 4
     out = np.zeros(n_out)
+    wsum = np.zeros(n_out)                          # 窗叠加之和，用来校平幅度纹波
 
     us = u_fn(centers)
     marks = np.round(us * sr / P).astype(int)        # 取最近的源基音标记
@@ -113,9 +135,11 @@ def psola(x: np.ndarray, f0_src: float, dur: float, f0_fn, u_fn, sr: int = SR):
             e = min(off + Lw, n_out)
             if e > a:
                 out[a:e] += wgt * grain[a - off:e - off]
+                wsum[a:e] += wgt * win[a - off:e - off]
 
-    # 重叠补偿（Hann 窗在间隔 Δ 上的叠加增益 ≈ (Lw/2)/Δ），再按源采样 RMS 归一，保证各音高响度一致
+    # 重叠补偿（Hann 窗在间隔 Δ 上的叠加增益 ≈ (Lw/2)/Δ），再用窗和 wsum 校平（下限 0.4 防止放大边缘）
     out *= 2.0 * avg_step0 / Lw
+    out /= np.maximum(wsum, 0.4)
     out = out[: int(round(dur * sr))]
     r = rms(out)
     if r > 1e-9:
