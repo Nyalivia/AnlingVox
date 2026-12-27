@@ -219,6 +219,12 @@ python -m anlingvox render scores/demo.txt -o out/demo.wav \
 - 混音：218.67 s 立体声，峰值 −1.0 dBFS，RMS −9.4 dBFS（原混音 −6.8 dBFS）；三等分频段能量与原混音相差 ≤ 1.2 dB。
 - 全流程（声库已生成后）约 5 秒。
 
+### v0.6.1 换协议：MIT → MIT + No Capture License（MITNC-1.1，同日）
+
+- 按用户要求，用 [the-shop/mitnc](https://github.com/the-shop/mitnc) 的 `MITNC-1.1` 全文替换 `LICENSE`（版权行改为 `Copyright (c) 2026 Nyalivia`）。
+- 权利内容与 MIT 相同（使用/修改/分发/转售都免费），只是对满足「训练公开数据 + 不对称研究限制 / VIP 分级」条件的 AI 实验室（Excluded Party）不授权；
+  `NC` = No Capture，不是 NonCommercial。属于 source-available，不是 OSI 开源。v0.6.0 及以前已按 MIT 发布的副本仍按 MIT。
+
 ### v0.6.0 擦音 / 塞擦音多峰谱（A4，同日）
 
 - 原来 s / sh / x / f / j / q / zh / ch / z / c 的噪声都是**单个带通**，听起来偏“哨”；真实擦音一般有 2–3 个谱峰。
