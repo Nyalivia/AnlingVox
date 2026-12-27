@@ -112,7 +112,9 @@ def _run_render(text: str, args, out_path: str):
     vb = Voicebank(args.voicebank)
     print(f"[AnlingVox] {n_notes} 音符, {song.total:.2f} s, tempo={song.tempo:g}, 声库 {args.voicebank} (f0={vb.f0:.1f} Hz)")
 
-    sp = SingParams(sr=vb.sr, vib_depth=args.vibrato)
+    sp = SingParams(sr=vb.sr, vib_depth=args.vibrato,
+                    lead_consonant=not args.no_lead, humanize=not args.no_humanize,
+                    phrase_breath=not args.no_phrase_breath, breath_level_db=args.breath_level_db)
     mono = render_song(song.notes, vb, sp, total_dur=song.total)
 
     if args.no_post:
@@ -217,6 +219,10 @@ def _add_render_opts(p):
     p.add_argument("--reverb", type=float, default=0.22)
     p.add_argument("--chorus", type=float, default=0.18)
     p.add_argument("--drive", type=float, default=1.6)
+    p.add_argument("--no-lead", action="store_true", help="不让声母提前（韵母不在拍点上，旧版行为）")
+    p.add_argument("--no-humanize", action="store_true", help="关掉真人化：力度弧线 / 颤音音量起伏 / 长音渐弱")
+    p.add_argument("--no-phrase-breath", action="store_true", help="不要乐句前的吸气声")
+    p.add_argument("--breath-level-db", type=float, default=-26.0, help="乐句前吸气声电平（相对整轨 RMS，默认 -26）")
 
 
 def build_parser():

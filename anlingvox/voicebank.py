@@ -25,16 +25,18 @@ BREATH_NOISE_DB = -26.0
 # 音色目标：元音/鼻尾的共振峰 (F1..F4)、带宽、幅度
 # ----------------------------------------------------------------------------
 VOWEL_TARGETS = {
-    "a":  dict(f=[950, 1350, 2950, 3900], bw=[90, 110, 170, 230], amp=1.00),
-    "o":  dict(f=[520, 850, 2750, 3800],  bw=[70, 95, 160, 220],  amp=1.00),
-    "e":  dict(f=[540, 1250, 2700, 3800], bw=[80, 110, 160, 220], amp=1.00),
-    "i":  dict(f=[300, 2450, 3200, 4000], bw=[55, 110, 180, 230], amp=0.95),
-    "u":  dict(f=[340, 760, 2600, 3700],  bw=[65, 95, 160, 220],  amp=0.95),
-    "v":  dict(f=[300, 2050, 2550, 3800], bw=[55, 105, 165, 230], amp=0.95),  # ü [y]
-    "er": dict(f=[520, 1400, 1900, 3600], bw=[85, 120, 170, 230], amp=1.00),
-    "ii": dict(f=[380, 1450, 2750, 3850], bw=[80, 120, 170, 230], amp=0.95),  # 舌尖元音
-    "n":  dict(f=[280, 1550, 2700, 3800], bw=[130, 220, 320, 320], amp=0.55),  # 前鼻尾
-    "ng": dict(f=[280, 1050, 2600, 3800], bw=[130, 240, 320, 320], amp=0.50),  # 后鼻尾
+    # 每个元音 5 个共振峰：F1–F4 决定元音音色，F5（约 4.7–5.1 kHz）在真人嗓音里也一直存在，
+    # 少了它 4 kHz 以上会过早滚降，听起来“闷/合成味”。
+    "a":  dict(f=[950, 1350, 2950, 3900, 4800], bw=[90, 110, 170, 230, 340], amp=1.00),
+    "o":  dict(f=[520, 850, 2750, 3800, 4700],  bw=[70, 95, 160, 220, 340],  amp=1.00),
+    "e":  dict(f=[540, 1250, 2700, 3800, 4800], bw=[80, 110, 160, 220, 340], amp=1.00),
+    "i":  dict(f=[300, 2450, 3200, 4000, 5100], bw=[55, 110, 180, 230, 360], amp=0.95),
+    "u":  dict(f=[340, 760, 2600, 3700, 4800],  bw=[65, 95, 160, 220, 340],  amp=0.95),
+    "v":  dict(f=[300, 2050, 2550, 3800, 5000], bw=[55, 105, 165, 230, 350], amp=0.95),  # ü [y]
+    "er": dict(f=[520, 1400, 1900, 3600, 4700], bw=[85, 120, 170, 230, 330], amp=1.00),
+    "ii": dict(f=[380, 1450, 2750, 3850, 4900], bw=[80, 120, 170, 230, 340], amp=0.95),  # 舌尖元音
+    "n":  dict(f=[280, 1550, 2700, 3800, 4700], bw=[130, 220, 320, 320, 340], amp=0.55),  # 前鼻尾
+    "ng": dict(f=[280, 1050, 2600, 3800, 4700], bw=[130, 240, 320, 320, 340], amp=0.50),  # 后鼻尾
 }
 
 # ----------------------------------------------------------------------------
@@ -154,14 +156,15 @@ def _formant_tracks(parts, n: int, sr: int, smooth_ms: float = 28.0):
         c += d
     centers = np.asarray(centers)
     pos = np.linspace(0.0, 1.0, n)
-    F = np.zeros((4, n))
-    BW = np.zeros((4, n))
-    for j in range(4):
+    nf = len(VOWEL_TARGETS[names[0]]["f"])
+    F = np.zeros((nf, n))
+    BW = np.zeros((nf, n))
+    for j in range(nf):
         F[j] = np.interp(pos, centers, [VOWEL_TARGETS[nm]["f"][j] for nm in names])
         BW[j] = np.interp(pos, centers, [VOWEL_TARGETS[nm]["bw"][j] for nm in names])
     A = np.interp(pos, centers, [VOWEL_TARGETS[nm]["amp"] for nm in names])
     k = int(smooth_ms * 1e-3 * sr)
-    for j in range(4):
+    for j in range(nf):
         F[j] = _smooth(F[j], k)
         BW[j] = _smooth(BW[j], k)
     A = _smooth(A, k)
@@ -172,7 +175,7 @@ def _cascade(x: np.ndarray, F: np.ndarray, BW: np.ndarray, sr: int = SR, block: 
     """时变级联共振峰滤波（每 5 ms 更新一次系数，状态连续）。"""
     n = len(x)
     y = x.astype(np.float64)
-    for j in range(4):
+    for j in range(F.shape[0]):
         out = np.empty(n)
         zi = np.zeros(2)
         for i0 in range(0, n, block):
@@ -200,6 +203,12 @@ def synth_final(name: str, parts, f0: float = DEFAULT_F0, sr: int = SR, breath_d
     # 用 4 阶低通（3.5 kHz）把高频滚降下去，只保留贴近元音音色的一段气声。
     for _ in range(2):
         noise = filt(noise, *biquad("lowpass", sr, 3500.0, 0.707))
+    # 按声门开合调制气声：声门打开时漏气多、闭合时几乎不漏 → 是“气息”而不是持续的白噪“嘶”声
+    w = np.abs(voiced)
+    w = _smooth(w, int(0.004 * sr))
+    w = w / (np.percentile(w, 95) + 1e-12)
+    w = np.clip(w, 0.0, 1.2)
+    noise = noise * (0.45 + 0.55 * w)
     noise *= (rms(voiced) + 1e-12) / (rms(noise) + 1e-12) * db_to_lin(breath_db)  # 气声
     y = (voiced + noise) * A
     fade(y, int(0.008 * sr), int(0.030 * sr))
