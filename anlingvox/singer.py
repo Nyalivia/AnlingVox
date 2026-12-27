@@ -16,6 +16,7 @@ import numpy as np
 from . import pinyin as py
 from .dsp import SR, biquad, db_to_lin, filt, midi_to_hz, rms, xcat
 from .psola import identity_map, make_time_map, psola
+from .voicebank import COART_INITIAL_CLASS, final_end_class
 
 
 @dataclass
@@ -31,6 +32,7 @@ class SingParams:
     legato_overlap: float = 0.012  # 音符间等功率交叉淡化时长
     lead_consonant: bool = True  # 声母提前到拍点之前，韵母（元音）正好落在拍点上
     humanize: bool = True        # 真人化：力度弧线、音高相关响度、颤音音量起伏、长音渐弱
+    coarticulation: bool = True  # 协同发音：元音开头按前一个音（声母部位 / 上一个韵母收尾）的共振峰过渡
     phrase_breath: bool = True   # 休止之后的乐句起点前加一小口吸气声
     breath_level_db: float = -26.0  # 吸气声电平（相对整轨 RMS）
     seed: int = 1234
@@ -101,9 +103,12 @@ def _fade(x, n_in=0, n_out=0):
     return x
 
 
-def render_note(note, vb, p: SingParams, prev_midi, rng, cut: float = 0.0, gain: float = 1.0):
+def render_note(note, vb, p: SingParams, prev_midi, rng, cut: float = 0.0, gain: float = 1.0,
+                prev_final: str | None = None):
     """渲染单个音符。返回的波形从「声母起点」开始：先是声母（若提前了就在拍点之前），
-    韵母从拍点开始，长度 = 音符时长 - cut + 交叉淡化尾巴。"""
+    韵母从拍点开始，长度 = 音符时长 - cut + 交叉淡化尾巴。
+
+    prev_final：连音时上一个音符的韵母名（用来选协同发音变体）。"""
     sr = p.sr
     D = note.dur
     OV = p.legato_overlap if D > 0.08 else 0.004
@@ -130,10 +135,23 @@ def render_note(note, vb, p: SingParams, prev_midi, rng, cut: float = 0.0, gain:
     Dv = max(0.02, D - cut)
     f0_fn, amp_fn = _voice_curve(note.midi, Dv + OV, prev_midi, p, rng)
 
+    # ---- 协同发音：选一个开头带「过渡」的韵母变体 ----
+    # 有声母时从声母的构音部位滑进来；零声母连音时从上一个韵母的收尾滑过来。
+    x_fin = fin["x"]
+    if p.coarticulation and fin.get("heads"):
+        if ini is not None:
+            cls = COART_INITIAL_CLASS.get(ini_name)
+        elif prev_final is not None:
+            cls = final_end_class(prev_final)
+        else:
+            cls = None
+        if cls and fin["heads"].get(cls) is not None:
+            x_fin = fin["heads"][cls]
+
     # ---- 韵母（PSOLA 到目标音高 / 时长） ----
     vowel_dur = Dv + OV
     u_fn = make_time_map(vowel_dur, fin["dur"], fin["loop_start"], fin["loop_end"])
-    vowel = psola(fin["x"], vb.f0, vowel_dur, f0_fn, u_fn, sr)
+    vowel = psola(x_fin, vb.f0, vowel_dur, f0_fn, u_fn, sr)
     vowel = vowel * amp_fn(np.arange(len(vowel)) / sr)
 
     # ---- 声母 ----
@@ -243,15 +261,17 @@ def render_song(notes, vb, p: SingParams | None = None, total_dur: float | None 
 
     prev_end = None
     prev_midi = None
+    prev_final = None
     for k, (i, n) in enumerate(items):
         legato = prev_end is not None and (n.start - prev_end) < 0.05
         pm = prev_midi if legato else None
+        pf = prev_final if legato else None
         cut = 0.0
         if k + 1 < len(items):
             j, nn = items[k + 1]
             if nn.start - (n.start + n.dur) < 0.05:
                 cut = min(lead.get(j, 0.0), max(0.0, n.dur - p.min_vowel))
-        sig = render_note(n, vb, p, pm, rng, cut=cut, gain=gains.get(i, 1.0))
+        sig = render_note(n, vb, p, pm, rng, cut=cut, gain=gains.get(i, 1.0), prev_final=pf)
         i0 = int(round((n.start - lead.get(i, 0.0)) * sr))
         start = max(i0, 0)
         end = min(len(out), i0 + len(sig))
@@ -260,6 +280,7 @@ def render_song(notes, vb, p: SingParams | None = None, total_dur: float | None 
             out[start:end] += sig[off: off + (end - start)]
         prev_end = n.start + n.dur
         prev_midi = n.midi
+        prev_final = py.parse(n.lyric)[1]
 
     if p.phrase_breath:
         _add_phrase_breaths(out, items, lead, p, sr, rng)

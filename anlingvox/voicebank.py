@@ -120,6 +120,45 @@ INITIAL_SPECS = {
 
 
 # ----------------------------------------------------------------------------
+# 协同发音（coarticulation）：元音起点不总是直接从自己的目标音开始，而是从「前一个音」
+# 的构音位置滑进来。给每个韵母样本的**开头**按上下文的构音位置各做一版变体（只改开头
+# COART_HEAD_S 秒），开头共振峰从前一音的目标出发，按 COART_TAU 的时间常数过渡到本韵母。
+# ----------------------------------------------------------------------------
+COART_TARGETS = {
+    # 元音 → 元音：按上一个韵母的收尾归类
+    "open":  [950, 1350, 2950, 3900, 4800],   # a / er 结尾
+    "front": [400, 2100, 2900, 3950, 5000],   # i / e / ii 结尾
+    "back":  [430, 800, 2680, 3750, 4800],    # u / o 结尾
+    "v":     [300, 2050, 2550, 3800, 5000],   # ü 结尾
+    "nasal": [280, 1300, 2650, 3800, 4700],   # n / ng 结尾
+    # 声母 → 元音：按声母的构音部位（locus）
+    "lab":   [250, 800, 2200, 3400, 4600],    # b p m f
+    "alv":   [300, 1700, 2600, 3500, 4700],   # d t n l
+    "vel":   [300, 1000, 2500, 3300, 4600],   # g k h
+    "pal":   [300, 2050, 2800, 3600, 4900],   # j q x zh ch sh r z c s
+}
+COART_END_CLASS = {"a": "open", "er": "open", "i": "front", "e": "front", "ii": "front",
+                   "u": "back", "o": "back", "v": "v", "n": "nasal", "ng": "nasal"}
+COART_INITIAL_CLASS = {
+    "b": "lab", "p": "lab", "m": "lab", "f": "lab",
+    "d": "alv", "t": "alv", "n": "alv", "l": "alv",
+    "g": "vel", "k": "vel", "h": "vel",
+    "j": "pal", "q": "pal", "x": "pal", "zh": "pal", "ch": "pal", "sh": "pal", "r": "pal",
+    "z": "pal", "c": "pal", "s": "pal",
+}
+COART_HEAD_S = 0.14   # 变体只改韵母开头这么长（必须短于最短的循环起点 0.15 s）
+COART_TAU = 0.030     # 共振峰从前一音位置过渡到目标的时间常数（秒）
+
+
+def final_end_class(fin_name: str):
+    """韵母的收尾属于哪一类协同发音上下文（用不了返回 None）。"""
+    parts = FINAL_PARTS.get(fin_name)
+    if not parts:
+        return None
+    return COART_END_CLASS.get(parts[-1][0])
+
+
+# ----------------------------------------------------------------------------
 # 合成核心
 # ----------------------------------------------------------------------------
 def _seed(name: str) -> int:
@@ -145,8 +184,13 @@ def _smooth(arr: np.ndarray, k: int) -> np.ndarray:
     return np.convolve(np.pad(arr, (pad, pad), mode="edge"), w, mode="valid")
 
 
-def _formant_tracks(parts, n: int, sr: int, smooth_ms: float = 28.0):
-    """把若干 (目标音, 秒) 控制点插值成逐采样共振峰轨迹。"""
+def _formant_tracks(parts, n: int, sr: int, smooth_ms: float = 28.0, onset_from=None):
+    """把若干 (目标音, 秒) 控制点插值成逐采样共振峰轨迹。
+
+    onset_from 不为 None 时（只合成韵母开头的一小段时用）：开头共振峰从 onset_from 的目标
+    指数过渡到本韵母的目标（协同发音），过渡时间常数 COART_TAU。
+    注意 pos 按「整个韵母的总时长」归一化，所以 n 只截开头一段也能得到同一条轨迹。
+    """
     total = sum(d for _, d in parts)
     centers, names = [], []
     c = 0.0
@@ -155,7 +199,7 @@ def _formant_tracks(parts, n: int, sr: int, smooth_ms: float = 28.0):
         names.append(nm)
         c += d
     centers = np.asarray(centers)
-    pos = np.linspace(0.0, 1.0, n)
+    pos = (np.arange(n) / sr) / total
     nf = len(VOWEL_TARGETS[names[0]]["f"])
     F = np.zeros((nf, n))
     BW = np.zeros((nf, n))
@@ -168,6 +212,10 @@ def _formant_tracks(parts, n: int, sr: int, smooth_ms: float = 28.0):
         F[j] = _smooth(F[j], k)
         BW[j] = _smooth(BW[j], k)
     A = _smooth(A, k)
+    if onset_from is not None:
+        w = np.exp(-(np.arange(n) / sr) / COART_TAU)
+        for j in range(nf):
+            F[j] = F[j] + (float(onset_from[j]) - F[j][0]) * w
     return F, BW, A
 
 
@@ -187,12 +235,10 @@ def _cascade(x: np.ndarray, F: np.ndarray, BW: np.ndarray, sr: int = SR, block: 
     return y
 
 
-def synth_final(name: str, parts, f0: float = DEFAULT_F0, sr: int = SR, breath_db: float = BREATH_NOISE_DB):
-    """合成一个韵母样本，返回 (波形, loop_start 秒, loop_end 秒)。"""
-    total = sum(d for _, d in parts)
-    n = int(round(total * sr))
+def _final_wave(name: str, parts, n: int, f0: float, sr: int, breath_db: float, onset_from=None):
+    """韵母的 voiced + 气声 波形（未做首尾淡入淡出和归一）。n 可以只是开头一小段。"""
     rng = np.random.default_rng(_seed("final:" + name))
-    F, BW, A = _formant_tracks(parts, n, sr)
+    F, BW, A = _formant_tracks(parts, n, sr, onset_from=onset_from)
     src = _glottal_source(n, f0, sr)
     voiced = _cascade(src, F, BW, sr)
     voiced = np.diff(voiced, prepend=voiced[0])          # 唇辐射（+6 dB/oct）
@@ -210,9 +256,17 @@ def synth_final(name: str, parts, f0: float = DEFAULT_F0, sr: int = SR, breath_d
     w = np.clip(w, 0.0, 1.2)
     noise = noise * (0.45 + 0.55 * w)
     noise *= (rms(voiced) + 1e-12) / (rms(noise) + 1e-12) * db_to_lin(breath_db)  # 气声
-    y = (voiced + noise) * A
+    return (voiced + noise) * A
+
+
+def synth_final(name: str, parts, f0: float = DEFAULT_F0, sr: int = SR, breath_db: float = BREATH_NOISE_DB):
+    """合成一个韵母样本，返回 (波形, loop_start 秒, loop_end 秒, 归一化系数)。"""
+    total = sum(d for _, d in parts)
+    n = int(round(total * sr))
+    y = _final_wave(name, parts, n, f0, sr, breath_db)
     fade(y, int(0.008 * sr), int(0.030 * sr))
-    y *= 0.12 / (rms(y) + 1e-12)                          # 统一 RMS
+    scale = 0.12 / (rms(y) + 1e-12)                       # 统一 RMS
+    y = y * scale
 
     # 循环区间：取最长的一段（主元音）去掉两端过渡
     primary = max(parts, key=lambda p: p[1])
@@ -226,7 +280,18 @@ def synth_final(name: str, parts, f0: float = DEFAULT_F0, sr: int = SR, breath_d
         ls, le = mid - 0.08, mid + 0.08
     n_periods = max(2, round((le - ls) * f0))
     le = ls + n_periods / f0                             # 循环长度取整数个周期，避免接缝爆音
-    return y, float(ls), float(min(le, total - 1e-3))
+    return y, float(ls), float(min(le, total - 1e-3)), float(scale)
+
+
+def synth_final_head(name: str, parts, onset_from, f0: float = DEFAULT_F0, sr: int = SR,
+                     breath_db: float = BREATH_NOISE_DB, scale: float = 1.0,
+                     head_s: float = COART_HEAD_S) -> np.ndarray:
+    """协同发音变体：只合成韵母开头 head_s 秒，共振峰先从 onset_from 的位置过渡进来。"""
+    n = int(round(head_s * sr))
+    n = max(240, (n // 240) * 240)                       # 对齐 _cascade 的分块
+    y = _final_wave(name, parts, n, f0, sr, breath_db, onset_from=onset_from)
+    fade(y, int(0.008 * sr), 0)
+    return y * scale
 
 
 INITIAL_VARIANTS = 3   # 每个清声母的噪声素材变体数（避免每个字都是逐样本同一段噪声）
@@ -312,7 +377,8 @@ def synth_initial(name: str, spec: dict, f0: float = DEFAULT_F0, sr: int = SR, v
 # ----------------------------------------------------------------------------
 def spec_signature(f0: float = DEFAULT_F0, breath_db: float = BREATH_NOISE_DB) -> str:
     """声库生成参数的签名：合成器改了音色/声母参数后，旧的内置声库能自动发现并重建。"""
-    key = repr((FINAL_PARTS, INITIAL_SPECS, VOWEL_TARGETS, float(breath_db), float(f0), INITIAL_VARIANTS))
+    key = repr((FINAL_PARTS, INITIAL_SPECS, VOWEL_TARGETS, float(breath_db), float(f0), INITIAL_VARIANTS,
+                COART_TARGETS, COART_END_CLASS, COART_INITIAL_CLASS, COART_HEAD_S, COART_TAU))
     return f"{zlib.crc32(key.encode('utf-8')):08x}"
 
 
@@ -323,11 +389,18 @@ def build_voicebank(out_dir: str, f0: float = DEFAULT_F0, sr: int = SR, breath_d
                 "signature": spec_signature(f0, breath_db), "finals": {}, "initials": {}}
 
     for name, parts in FINAL_PARTS.items():
-        y, ls, le = synth_final(name, parts, f0, sr, breath_db=breath_db)
+        y, ls, le, scale = synth_final(name, parts, f0, sr, breath_db=breath_db)
         rel = f"finals/{name}.wav"
         write_wav(os.path.join(out_dir, rel), y, sr, bits=16)
+        heads = {}
+        for cls, tgt in COART_TARGETS.items():
+            yh = synth_final_head(name, parts, tgt, f0, sr, breath_db, scale)
+            hrel = f"finals/{name}__{cls}.wav"
+            write_wav(os.path.join(out_dir, hrel), yh, sr, bits=16)
+            heads[cls] = hrel
         manifest["finals"][name] = dict(file=rel, dur=round(len(y) / sr, 4),
-                                        loop_start=round(ls, 4), loop_end=round(le, 4))
+                                        loop_start=round(ls, 4), loop_end=round(le, 4),
+                                        heads=heads, head_s=COART_HEAD_S)
     for name, spec in INITIAL_SPECS.items():
         voiced = spec["kind"] == "voiced"
         nvar = 1 if voiced else INITIAL_VARIANTS
@@ -358,7 +431,20 @@ class Voicebank:
             x, sr = _read_mono(os.path.join(bank_dir, info["file"]))
             if sr != self.sr:
                 raise ValueError(f"voicebank sample rate mismatch in {info['file']}: {sr} != {self.sr}")
-            self.finals[name] = dict(x=x, dur=len(x) / sr, loop_start=info["loop_start"], loop_end=info["loop_end"])
+            heads = {}
+            for cls, rel in (info.get("heads") or {}).items():
+                xh, sr_h = _read_mono(os.path.join(bank_dir, rel))
+                if sr_h != self.sr:
+                    raise ValueError(f"voicebank sample rate mismatch in {rel}: {sr_h} != {self.sr}")
+                n = min(len(xh), len(x))
+                y = x.copy()
+                y[:n] = xh[:n]
+                nxf = min(int(0.020 * self.sr), n)      # 末尾 20 ms 交叉回默认样本
+                w = np.sin(np.linspace(0.0, np.pi / 2, nxf)) ** 2
+                y[n - nxf:n] = xh[n - nxf:n] * (1.0 - w) + x[n - nxf:n] * w
+                heads[cls] = y
+            self.finals[name] = dict(x=x, dur=len(x) / sr, loop_start=info["loop_start"],
+                                     loop_end=info["loop_end"], heads=heads)
         self.initials = {}
         for name, info in self.manifest["initials"].items():
             xs = [_read_mono(os.path.join(bank_dir, f))[0] for f in (info.get("variants") or [info["file"]])]

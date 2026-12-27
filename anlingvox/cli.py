@@ -114,6 +114,7 @@ def _run_render(text: str, args, out_path: str):
 
     sp = SingParams(sr=vb.sr, vib_depth=args.vibrato,
                     lead_consonant=not args.no_lead, humanize=not args.no_humanize,
+                    coarticulation=not args.no_coart,
                     phrase_breath=not args.no_phrase_breath, breath_level_db=args.breath_level_db)
     mono = render_song(song.notes, vb, sp, total_dur=song.total)
 
@@ -220,6 +221,7 @@ def _add_render_opts(p):
     p.add_argument("--chorus", type=float, default=0.18)
     p.add_argument("--drive", type=float, default=1.6)
     p.add_argument("--no-lead", action="store_true", help="不让声母提前（韵母不在拍点上，旧版行为）")
+    p.add_argument("--no-coart", action="store_true", help="关掉协同发音（元音开头不做共振峰过渡）")
     p.add_argument("--no-humanize", action="store_true", help="关掉真人化：力度弧线 / 颤音音量起伏 / 长音渐弱")
     p.add_argument("--no-phrase-breath", action="store_true", help="不要乐句前的吸气声")
     p.add_argument("--breath-level-db", type=float, default=-26.0, help="乐句前吸气声电平（相对整轨 RMS，默认 -26）")
