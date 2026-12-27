@@ -98,7 +98,7 @@ INITIAL_SPECS = {
     "k": dict(kind="stop", dur=0.090, closure=0.030, burst_dur=0.008, burst_fc=2000, burst_bw=1400, asp_dur=0.052, asp_rms=0.10),
     # 擦音
     "f": dict(kind="fric", dur=0.060, fc=4500, bw=4500, rms=0.028),
-    "h": dict(kind="fric", dur=0.055, fc=1600, bw=2800, rms=0.032),
+    "h": dict(kind="fric", dur=0.050, fc=1400, bw=2000, rms=0.022, lp=2600),   # h[ x ]：更轻、更“呼气”，2.6 kHz 低通把宽带高通裙边压掉
     "x": dict(kind="fric", dur=0.055, fc=4000, bw=1700, rms=0.032),
     "sh": dict(kind="fric", dur=0.060, fc=3100, bw=1100, rms=0.036),
     "s": dict(kind="fric", dur=0.060, fc=6800, bw=2200, rms=0.032),
@@ -279,6 +279,8 @@ def synth_initial(name: str, spec: dict, f0: float = DEFAULT_F0, sr: int = SR, v
         y[nb:i1] += fric[: i1 - nb] * 0.9
     elif kind == "fric":
         nz = noise_band(dur, spec["fc"], spec["bw"])
+        if spec.get("lp"):
+            nz = filt(nz, *biquad("lowpass", sr, spec["lp"], 0.707))
         env = np.ones(n)
         a = max(8, int(min(0.022, 0.35 * dur) * sr))                 # 22 ms 的柔和渐起渐落（自然齿音 10–30 ms）
         env[:a] = np.sin(np.linspace(0, np.pi / 2, a)) ** 2

@@ -219,6 +219,15 @@ python -m anlingvox render scores/demo.txt -o out/demo.wav \
 - 混音：218.67 s 立体声，峰值 −1.0 dBFS，RMS −9.4 dBFS（原混音 −6.8 dBFS）；三等分频段能量与原混音相差 ≤ 1.2 dB。
 - 全流程（声库已生成后）约 5 秒。
 
+### v0.2.7 重做声母 h（“后”等字的起音“呲”，同日）
+
+- 用户用波形播放器定位：3.33–3.38 s 是“后（hou）”的声母 h 噪声段。复测：该段 rms −19…−20 dBFS（元音 −14 dBFS，只低 5–6 dB），
+  谱重心 3.2–5.4 kHz。
+- 原因：`h` 的设计 fc=1600、bw=2800 → Q=fc/bw=0.57，RBJ bandpass 在低 Q 下裙边很大，实际谱重心 3.7 kHz（不是设计的 1.6 kHz）
+  → 听起来是“呲/嘶”而不是软的气流“h”。
+- 修复：h 改 `fc=1400, bw=2000, lp=2600`（fric 支持低通参数）、rms 0.032→0.022、dur 55→50 ms。
+- 复测：3.34–3.37 s 段 rms −22…−26 dBFS（比元音低 7–11 dB）、谱重心 1.5–2.1 kHz；声库重心 1.7 kHz。
+
 ### v0.2.6 小修：自动重建声库时保留 breath_db（同日）
 
 - 现象：`--voicebank out/voicebank_nobreath` 的声库在 v0.2.5 参数签名变化后被自动重建，但 `_ensure_voicebank` 重建时只传了 `f0`、
