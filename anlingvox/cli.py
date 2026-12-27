@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import time
@@ -13,7 +14,7 @@ from .dsp import SR, normalize_peak, read_wav, rms, write_wav
 from .post import PostParams, mix_with_accompaniment, post_chain
 from .score import parse_score
 from .singer import SingParams, render_song
-from .voicebank import DEFAULT_F0, Voicebank, build_voicebank
+from .voicebank import DEFAULT_F0, Voicebank, build_voicebank, spec_signature
 
 DEFAULT_VOICEBANK = "voicebank"
 DEFAULT_OUTDIR = "out"
@@ -36,12 +37,24 @@ def cmd_info(args):
 
 
 def _ensure_voicebank(path: str, quiet: bool = False, f0: float = DEFAULT_F0):
-    """声库不存在就自动生成（开箱即用）。"""
-    if os.path.exists(os.path.join(path, "manifest.json")):
+    """声库不存在就自动生成；内置声库和当前合成器参数对不上（旧版本生成的）也会自动重建。"""
+    mf = os.path.join(path, "manifest.json")
+    if not os.path.exists(mf):
+        if not quiet:
+            print(f"[AnlingVox] 没找到声库 {path}/，自动生成内置声库…")
+        build_voicebank(path, f0=f0)
         return
-    if not quiet:
-        print(f"[AnlingVox] 没找到声库 {path}/，自动生成内置声库…")
-    build_voicebank(path, f0=f0)
+    try:
+        with open(mf, "r", encoding="utf-8") as fh:
+            manifest = json.load(fh)
+    except (OSError, ValueError):
+        return
+    if manifest.get("source", "builtin") == "builtin":   # 自己的录音声库请在 manifest 里写 "source": "custom"
+        bank_f0 = float(manifest.get("f0", f0))
+        if manifest.get("signature") != spec_signature(bank_f0):
+            if not quiet:
+                print(f"[AnlingVox] 声库 {path}/ 是旧版合成器生成的（参数已更新），自动重建…")
+            build_voicebank(path, f0=bank_f0)
 
 
 # ----------------------------------------------------------------------------

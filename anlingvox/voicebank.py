@@ -97,18 +97,18 @@ INITIAL_SPECS = {
     "g": dict(kind="stop", dur=0.050, closure=0.028, burst_dur=0.008, burst_fc=2000, burst_bw=1400, asp_dur=0.014, asp_rms=0.05),
     "k": dict(kind="stop", dur=0.090, closure=0.030, burst_dur=0.008, burst_fc=2000, burst_bw=1400, asp_dur=0.052, asp_rms=0.10),
     # 擦音
-    "f": dict(kind="fric", dur=0.085, fc=4500, bw=4500, rms=0.040),
-    "h": dict(kind="fric", dur=0.070, fc=1600, bw=2800, rms=0.050),
-    "x": dict(kind="fric", dur=0.095, fc=4300, bw=1600, rms=0.070),
-    "sh": dict(kind="fric", dur=0.100, fc=3100, bw=1100, rms=0.075),
-    "s": dict(kind="fric", dur=0.095, fc=6800, bw=2200, rms=0.070),
-    # 塞擦音：burst + fric
-    "j": dict(kind="affric", dur=0.070, burst_dur=0.010, burst_fc=4300, burst_bw=1600, fric_dur=0.040, fc=4300, bw=1600, rms=0.07),
-    "q": dict(kind="affric", dur=0.105, burst_dur=0.010, burst_fc=4300, burst_bw=1600, fric_dur=0.075, fc=4300, bw=1600, rms=0.08),
-    "zh": dict(kind="affric", dur=0.075, burst_dur=0.008, burst_fc=3100, burst_bw=1100, fric_dur=0.047, fc=3100, bw=1100, rms=0.075),
-    "ch": dict(kind="affric", dur=0.105, burst_dur=0.008, burst_fc=3100, burst_bw=1100, fric_dur=0.075, fc=3100, bw=1100, rms=0.08),
-    "z": dict(kind="affric", dur=0.065, burst_dur=0.008, burst_fc=6800, burst_bw=2200, fric_dur=0.035, fc=6800, bw=2200, rms=0.07),
-    "c": dict(kind="affric", dur=0.095, burst_dur=0.008, burst_fc=6800, burst_bw=2200, fric_dur=0.065, fc=6800, bw=2200, rms=0.08),
+    "f": dict(kind="fric", dur=0.060, fc=4500, bw=4500, rms=0.028),
+    "h": dict(kind="fric", dur=0.055, fc=1600, bw=2800, rms=0.032),
+    "x": dict(kind="fric", dur=0.055, fc=4000, bw=1700, rms=0.032),
+    "sh": dict(kind="fric", dur=0.060, fc=3100, bw=1100, rms=0.036),
+    "s": dict(kind="fric", dur=0.060, fc=6800, bw=2200, rms=0.032),
+    # 塞擦音：burst + fric（dur = burst_dur + fric_dur，末尾不留空洞）
+    "j": dict(kind="affric", dur=0.040, burst_dur=0.008, burst_fc=4300, burst_bw=1600, fric_dur=0.032, fc=4300, bw=1600, rms=0.030),
+    "q": dict(kind="affric", dur=0.058, burst_dur=0.008, burst_fc=4300, burst_bw=1600, fric_dur=0.050, fc=4300, bw=1600, rms=0.038),
+    "zh": dict(kind="affric", dur=0.044, burst_dur=0.008, burst_fc=3100, burst_bw=1100, fric_dur=0.036, fc=3100, bw=1100, rms=0.030),
+    "ch": dict(kind="affric", dur=0.064, burst_dur=0.008, burst_fc=3100, burst_bw=1100, fric_dur=0.056, fc=3100, bw=1100, rms=0.038),
+    "z": dict(kind="affric", dur=0.036, burst_dur=0.008, burst_fc=6800, burst_bw=2200, fric_dur=0.028, fc=6800, bw=2200, rms=0.030),
+    "c": dict(kind="affric", dur=0.054, burst_dur=0.008, burst_fc=6800, burst_bw=2200, fric_dur=0.046, fc=6800, bw=2200, rms=0.036),
     # 浊辅音
     "m": dict(kind="voiced", dur=0.060, f=[260, 1000, 2400, 3500], bw=[100, 200, 250, 300], amp=0.60, rms=0.10),
     "n": dict(kind="voiced", dur=0.055, f=[270, 1500, 2600, 3600], bw=[110, 200, 250, 300], amp=0.60, rms=0.10),
@@ -290,10 +290,17 @@ def synth_initial(name: str, spec: dict, f0: float = DEFAULT_F0, sr: int = SR) -
 # ----------------------------------------------------------------------------
 # 构建 / 加载
 # ----------------------------------------------------------------------------
+def spec_signature(f0: float = DEFAULT_F0) -> str:
+    """声库生成参数的签名：合成器改了音色/声母参数后，旧的内置声库能自动发现并重建。"""
+    key = repr((FINAL_PARTS, INITIAL_SPECS, VOWEL_TARGETS, BREATH_NOISE_DB, float(f0)))
+    return f"{zlib.crc32(key.encode('utf-8')):08x}"
+
+
 def build_voicebank(out_dir: str, f0: float = DEFAULT_F0, sr: int = SR) -> dict:
     os.makedirs(os.path.join(out_dir, "finals"), exist_ok=True)
     os.makedirs(os.path.join(out_dir, "initials"), exist_ok=True)
-    manifest = {"sr": sr, "f0": float(f0), "finals": {}, "initials": {}}
+    manifest = {"sr": sr, "f0": float(f0), "source": "builtin",
+                "signature": spec_signature(f0), "finals": {}, "initials": {}}
 
     for name, parts in FINAL_PARTS.items():
         y, ls, le = synth_final(name, parts, f0, sr)
