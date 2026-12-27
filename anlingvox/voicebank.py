@@ -101,19 +101,29 @@ INITIAL_SPECS = {
     "t": dict(kind="stop", dur=0.085, closure=0.026, burst_dur=0.006, burst_fc=3800, burst_bw=2200, asp_dur=0.053, asp_rms=0.10),
     "g": dict(kind="stop", dur=0.050, closure=0.028, burst_dur=0.008, burst_fc=2000, burst_bw=1400, asp_dur=0.014, asp_rms=0.05),
     "k": dict(kind="stop", dur=0.090, closure=0.030, burst_dur=0.008, burst_fc=2000, burst_bw=1400, asp_dur=0.052, asp_rms=0.10),
-    # 擦音
-    "f": dict(kind="fric", dur=0.060, fc=4500, bw=4500, rms=0.028),
+    # 擦音：bands = [(峰频 Hz, 带宽 Hz, 相对增益), ...] 多峰叠加（真实擦音一般 2–3 个谱峰，单带通听起来太“哨”）
+    "f": dict(kind="fric", dur=0.060, fc=4500, bw=4500, rms=0.028,
+              bands=[(2400, 2400, 0.7), (4800, 4000, 1.0), (7600, 3000, 0.35)]),
     "h": dict(kind="fric", dur=0.050, fc=1400, bw=2000, rms=0.022, lp=2600),   # h[ x ]：更轻、更“呼气”，2.6 kHz 低通把宽带高通裙边压掉
-    "x": dict(kind="fric", dur=0.055, fc=4000, bw=1700, rms=0.032),
-    "sh": dict(kind="fric", dur=0.060, fc=3100, bw=1100, rms=0.036),
-    "s": dict(kind="fric", dur=0.060, fc=6800, bw=2200, rms=0.032),
+    "x": dict(kind="fric", dur=0.055, fc=4000, bw=1700, rms=0.032,
+              bands=[(3500, 1200, 1.0), (4900, 1400, 0.55), (6400, 1700, 0.22)]),
+    "sh": dict(kind="fric", dur=0.060, fc=3100, bw=1100, rms=0.036,
+               bands=[(2400, 900, 1.0), (3300, 1000, 0.75), (4400, 1300, 0.30)]),
+    "s": dict(kind="fric", dur=0.060, fc=6800, bw=2200, rms=0.032,
+              bands=[(5000, 2400, 0.6), (7000, 2200, 1.0), (9000, 2600, 0.4)]),
     # 塞擦音：burst + fric（dur = burst_dur + fric_dur，末尾不留空洞）
-    "j": dict(kind="affric", dur=0.040, burst_dur=0.008, burst_fc=4300, burst_bw=1600, fric_dur=0.032, fc=4300, bw=1600, rms=0.030),
-    "q": dict(kind="affric", dur=0.058, burst_dur=0.008, burst_fc=4300, burst_bw=1600, fric_dur=0.050, fc=4300, bw=1600, rms=0.038),
-    "zh": dict(kind="affric", dur=0.044, burst_dur=0.008, burst_fc=3100, burst_bw=1100, fric_dur=0.036, fc=3100, bw=1100, rms=0.030),
-    "ch": dict(kind="affric", dur=0.064, burst_dur=0.008, burst_fc=3100, burst_bw=1100, fric_dur=0.056, fc=3100, bw=1100, rms=0.038),
-    "z": dict(kind="affric", dur=0.036, burst_dur=0.008, burst_fc=6800, burst_bw=2200, fric_dur=0.028, fc=6800, bw=2200, rms=0.030),
-    "c": dict(kind="affric", dur=0.054, burst_dur=0.008, burst_fc=6800, burst_bw=2200, fric_dur=0.046, fc=6800, bw=2200, rms=0.036),
+    "j": dict(kind="affric", dur=0.040, burst_dur=0.008, burst_fc=4300, burst_bw=1600, fric_dur=0.032,
+              fc=4300, bw=1600, rms=0.030, bands=[(3900, 1300, 1.0), (5400, 1500, 0.5)]),
+    "q": dict(kind="affric", dur=0.058, burst_dur=0.008, burst_fc=4300, burst_bw=1600, fric_dur=0.050,
+              fc=4300, bw=1600, rms=0.038, bands=[(3900, 1300, 1.0), (5400, 1500, 0.5)]),
+    "zh": dict(kind="affric", dur=0.044, burst_dur=0.008, burst_fc=3100, burst_bw=1100, fric_dur=0.036,
+               fc=3100, bw=1100, rms=0.030, bands=[(2500, 900, 1.0), (3400, 1000, 0.7)]),
+    "ch": dict(kind="affric", dur=0.064, burst_dur=0.008, burst_fc=3100, burst_bw=1100, fric_dur=0.056,
+               fc=3100, bw=1100, rms=0.038, bands=[(2500, 900, 1.0), (3400, 1000, 0.7)]),
+    "z": dict(kind="affric", dur=0.036, burst_dur=0.008, burst_fc=6800, burst_bw=2200, fric_dur=0.028,
+              fc=6800, bw=2200, rms=0.030, bands=[(5200, 2200, 0.6), (7100, 2100, 1.0)]),
+    "c": dict(kind="affric", dur=0.054, burst_dur=0.008, burst_fc=6800, burst_bw=2200, fric_dur=0.046,
+              fc=6800, bw=2200, rms=0.036, bands=[(5200, 2200, 0.6), (7100, 2100, 1.0)]),
     # 浊辅音
     "m": dict(kind="voiced", dur=0.060, f=[260, 1000, 2400, 3500], bw=[100, 200, 250, 300], amp=0.60, rms=0.08),
     "n": dict(kind="voiced", dur=0.055, f=[270, 1500, 2600, 3600], bw=[110, 200, 250, 300], amp=0.60, rms=0.08),
@@ -368,6 +378,17 @@ def synth_initial(name: str, spec: dict, f0: float = DEFAULT_F0, sr: int = SR, v
         nz = filt(nz, b, a)
         return nz / (rms(nz) + 1e-12)
 
+    def noise_bands(dur_s, bands):
+        """多峰噪声：几个带通叠加（峰位 ±5%、增益 ±15% 的抖动 → 每次发齿音不完全一样）。"""
+        m = max(8, int(round(dur_s * sr)))
+        nz = rng.standard_normal(m)
+        out = np.zeros(m)
+        for fc, bw, g in bands:
+            fc = fc * rng.uniform(0.95, 1.05)
+            b, a = biquad("bandpass", sr, fc, max(0.3, fc / bw))
+            out += g * rng.uniform(0.85, 1.15) * filt(nz, b, a)
+        return out / (rms(out) + 1e-12)
+
     y = np.zeros(n)
     if kind == "stop":
         nb = int(round(spec["burst_dur"] * sr))
@@ -384,7 +405,8 @@ def synth_initial(name: str, spec: dict, f0: float = DEFAULT_F0, sr: int = SR, v
         burst = noise_band(spec["burst_dur"], spec["burst_fc"], spec["burst_bw"]) * np.linspace(0.4, 1.0, nb) ** 2
         y[: min(n, nb)] += 0.30 * burst[: min(n, nb)]
         nf = int(round(spec["fric_dur"] * sr))
-        fric = noise_band(spec["fric_dur"], spec["fc"], spec["bw"])
+        fric = noise_bands(spec["fric_dur"], spec["bands"]) if spec.get("bands") \
+            else noise_band(spec["fric_dur"], spec["fc"], spec["bw"])
         env = np.ones(nf)
         ra = max(8, int(min(0.016, 0.35 * spec["fric_dur"]) * sr))   # 渐起/渐落（原来固定 12/10 ms，边缘太硬）
         env[:ra] = np.sin(np.linspace(0, np.pi / 2, ra)) ** 2
@@ -393,7 +415,7 @@ def synth_initial(name: str, spec: dict, f0: float = DEFAULT_F0, sr: int = SR, v
         i1 = min(n, nb + nf)
         y[nb:i1] += fric[: i1 - nb] * 0.9
     elif kind == "fric":
-        nz = noise_band(dur, spec["fc"], spec["bw"])
+        nz = noise_bands(dur, spec["bands"]) if spec.get("bands") else noise_band(dur, spec["fc"], spec["bw"])
         if spec.get("lp"):
             nz = filt(nz, *biquad("lowpass", sr, spec["lp"], 0.707))
         env = np.ones(n)
