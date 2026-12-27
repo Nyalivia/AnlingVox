@@ -29,7 +29,6 @@ python -m anlingvox sing scores/xiaoxingxing.txt -o out/xiaoxingxing.wav
 python -m anlingvox build-voicebank            # 手动生成声库（voicebank/）
 python -m anlingvox info                       # 看看声库里有什么
 python -m anlingvox render 乐谱.txt -o out/x.wav [-a 伴奏.wav] [选项]   # 渲染 / 调角色参数
-python tools/check_render.py 乐谱.txt 人声.wav                  # 音高自检
 ```
 
 渲染速度：42 个音符的示例约 0.4 秒；448 个音符、202.7 s 的整曲约 5 秒。
@@ -49,8 +48,7 @@ AnlingVox/
 │   ├── post.py       # 后期链 + 与伴奏混音
 │   └── cli.py        # python -m anlingvox ...
 ├── tools/
-│   ├── midi_to_score.py   # 主旋律 MIDI + 歌词拼音 → 乐谱文本
-│   └── check_render.py    # 自相关音高自检
+│   └── midi_to_score.py   # 主旋律 MIDI + 歌词拼音 → 乐谱文本
 ├── scores/
 │   └── xiaoxingxing.txt   # 示例乐谱：公有领域旋律《小星星》（42 音符，la 演唱）
 ├── LICENSE            # MIT
@@ -119,13 +117,6 @@ python -m anlingvox render 乐谱.txt -o out/x.wav [选项]
 
 不需要改代码、不需要按歌调参数。验证：用一首完全独立的新歌《小星星》（新写的 42 音符 MIDI，歌词内嵌在 MIDI 里）
 跑 `python -m anlingvox sing twinkle.mid -o twinkle.wav`，0.4 秒出结果，自检 42/42 音符在 ±50 音分内（中位 11 音分）。
-
-## 自检
-
-`python tools/check_render.py 乐谱.txt 人声.wav [--verbose]`
-
-- 对 ≥0.3 s 的音符取后半段做自相关（抛物线插值）测音高，与乐谱比较；同时报告 RMS / 峰值 / 削波数。
-- v0.1 在整首歌上的结果：258/258 在 ±50 音分内，中位误差 13.1 音分，98.1% 在 ±25 音分内，无削波；混音峰值 −1.0 dBFS。
 
 ## 已知限制
 
