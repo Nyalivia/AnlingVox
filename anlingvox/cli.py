@@ -28,7 +28,8 @@ def cmd_build_voicebank(args):
     t0 = time.time()
     m = build_voicebank(args.out, f0=args.f0, breath_db=args.breath_db)
     print(f"声库已生成：{args.out}/  (finals={len(m['finals'])}, initials={len(m['initials'])}, "
-          f"f0={m['f0']} Hz, 气声={m['breath_db']:g} dB, {time.time()-t0:.1f}s)")
+          f"音高={','.join(f'{p:g}' for p in m.get('pitches', [m['f0']]))} Hz, "
+          f"气声={m['breath_db']:g} dB, {time.time()-t0:.1f}s)")
 
 
 def cmd_info(args):

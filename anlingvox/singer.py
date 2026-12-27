@@ -115,7 +115,7 @@ def render_note(note, vb, p: SingParams, prev_midi, rng, cut: float = 0.0, gain:
     ini_name, fin_name = py.parse(note.lyric)
     if fin_name not in vb.finals:
         raise KeyError(f"韵母 '{fin_name}' 不在声库里（歌词 {note.lyric!r}）")
-    fin = vb.finals[fin_name]
+    fin = vb.final(fin_name, note.midi)      # 多音高声库：取这个音符音高附近的样本
     ini = vb.initials.get(ini_name) if ini_name else None
     if ini is not None:
         # 每个清声母有多个噪声变体（3 个），每次随机挑一个，再随机做 ±6% 的时间伸缩，
@@ -151,7 +151,7 @@ def render_note(note, vb, p: SingParams, prev_midi, rng, cut: float = 0.0, gain:
     # ---- 韵母（PSOLA 到目标音高 / 时长） ----
     vowel_dur = Dv + OV
     u_fn = make_time_map(vowel_dur, fin["dur"], fin["loop_start"], fin["loop_end"])
-    vowel = psola(x_fin, vb.f0, vowel_dur, f0_fn, u_fn, sr)
+    vowel = psola(x_fin, fin["f0"], vowel_dur, f0_fn, u_fn, sr)
     vowel = vowel * amp_fn(np.arange(len(vowel)) / sr)
 
     # ---- 声母 ----

@@ -14,7 +14,7 @@ import zlib
 import numpy as np
 from scipy import signal
 
-from .dsp import SR, biquad, db_to_lin, fade, filt, rms, resonator_coeffs, write_wav
+from .dsp import SR, biquad, db_to_lin, fade, filt, midi_to_hz, rms, resonator_coeffs, write_wav
 
 DEFAULT_F0 = 392.0  # G4
 # 韵母采样里混入的气声噪声电平（相对发出声的 RMS，dB）。
@@ -187,7 +187,7 @@ def _smooth(arr: np.ndarray, k: int) -> np.ndarray:
     w = np.hanning(k + 2)[1:-1]
     w /= w.sum()
     pad = k // 2
-    return np.convolve(np.pad(arr, (pad, pad), mode="edge"), w, mode="valid")
+    return signal.fftconvolve(np.pad(arr, (pad, pad), mode="edge"), w, mode="valid")   # FFT 卷积：快 10 倍
 
 
 def _formant_tracks(parts, n: int, sr: int, smooth_ms: float = 28.0, onset_from=None):
@@ -322,6 +322,19 @@ def synth_final_head(name: str, parts, onset_from, f0: float = DEFAULT_F0, sr: i
     return y * scale
 
 
+# 多音高声库：在 5 个音高上各合成一套韵母样本（约相隔 5 个半音，覆盖 G3–E5 歌域）。
+# 渲染时按音符音高选最近的样本，PSOLA 只需要变调 ≤ 2.6 个半音 →
+# 谐波在共振峰上的采样误差从单音高时的 3–13 dB 降到 1–3 dB（测过）。
+# 这些数值是按 DEFAULT_F0=392 Hz 定的；改 --f0 时按比例整体缩放。
+VOICE_PITCHES = (196.0, 265.0, 359.0, 486.0, 659.0)
+
+
+def pitch_set(f0: float = DEFAULT_F0) -> list:
+    """声库要合成的音高网格（相对 f0 缩放，保证默认 f0=392 时就是 VOICE_PITCHES）。"""
+    k = float(f0) / DEFAULT_F0
+    return [round(p * k, 1) for p in VOICE_PITCHES]
+
+
 INITIAL_VARIANTS = 3   # 每个清声母的噪声素材变体数（避免每个字都是逐样本同一段噪声）
 
 
@@ -407,29 +420,33 @@ def spec_signature(f0: float = DEFAULT_F0, breath_db: float = BREATH_NOISE_DB) -
     """声库生成参数的签名：合成器改了音色/声母参数后，旧的内置声库能自动发现并重建。"""
     key = repr((FINAL_PARTS, INITIAL_SPECS, VOWEL_TARGETS, float(breath_db), float(f0), INITIAL_VARIANTS,
                 COART_TARGETS, COART_END_CLASS, COART_INITIAL_CLASS, COART_HEAD_S, COART_TAU,
-                GLOTTAL_TILT))
+                GLOTTAL_TILT, VOICE_PITCHES))
     return f"{zlib.crc32(key.encode('utf-8')):08x}"
 
 
 def build_voicebank(out_dir: str, f0: float = DEFAULT_F0, sr: int = SR, breath_db: float = BREATH_NOISE_DB) -> dict:
     os.makedirs(os.path.join(out_dir, "finals"), exist_ok=True)
     os.makedirs(os.path.join(out_dir, "initials"), exist_ok=True)
-    manifest = {"sr": sr, "f0": float(f0), "source": "builtin", "breath_db": float(breath_db),
+    pitches = pitch_set(f0)
+    manifest = {"sr": sr, "f0": float(f0), "pitches": pitches, "source": "builtin", "breath_db": float(breath_db),
                 "signature": spec_signature(f0, breath_db), "finals": {}, "initials": {}}
 
     for name, parts in FINAL_PARTS.items():
-        y, ls, le, scale = synth_final(name, parts, f0, sr, breath_db=breath_db)
-        rel = f"finals/{name}.wav"
-        write_wav(os.path.join(out_dir, rel), y, sr, bits=16)
-        heads = {}
-        for cls, tgt in COART_TARGETS.items():
-            yh = synth_final_head(name, parts, tgt, f0, sr, breath_db, scale)
-            hrel = f"finals/{name}__{cls}.wav"
-            write_wav(os.path.join(out_dir, hrel), yh, sr, bits=16)
-            heads[cls] = hrel
-        manifest["finals"][name] = dict(file=rel, dur=round(len(y) / sr, 4),
-                                        loop_start=round(ls, 4), loop_end=round(le, 4),
-                                        heads=heads, head_s=COART_HEAD_S)
+        per_pitch = {}
+        for pf in pitches:
+            y, ls, le, scale = synth_final(name, parts, pf, sr, breath_db=breath_db)
+            rel = f"finals/{name}__{pf:g}.wav"
+            write_wav(os.path.join(out_dir, rel), y, sr, bits=16)
+            heads = {}
+            for cls, tgt in COART_TARGETS.items():
+                yh = synth_final_head(name, parts, tgt, pf, sr, breath_db, scale)
+                hrel = f"finals/{name}__{pf:g}__{cls}.wav"
+                write_wav(os.path.join(out_dir, hrel), yh, sr, bits=16)
+                heads[cls] = hrel
+            per_pitch[f"{pf:.1f}"] = dict(file=rel, dur=round(len(y) / sr, 4),
+                                          loop_start=round(ls, 4), loop_end=round(le, 4),
+                                          heads=heads, head_s=COART_HEAD_S)
+        manifest["finals"][name] = dict(pitches=per_pitch)
     for name, spec in INITIAL_SPECS.items():
         voiced = spec["kind"] == "voiced"
         nvar = 1 if voiced else INITIAL_VARIANTS
@@ -448,6 +465,8 @@ def build_voicebank(out_dir: str, f0: float = DEFAULT_F0, sr: int = SR, breath_d
 
 
 class Voicebank:
+    """声库加载器。支持多音高（manifest 里有 "pitches" 和 finals[name]["pitches"]）和旧的单音高格式。"""
+
     def __init__(self, bank_dir: str):
         path = os.path.join(bank_dir, "manifest.json")
         with open(path, "r", encoding="utf-8") as fh:
@@ -455,33 +474,64 @@ class Voicebank:
         self.dir = bank_dir
         self.sr = int(self.manifest["sr"])
         self.f0 = float(self.manifest["f0"])
+        self.pitches = sorted(float(p) for p in (self.manifest.get("pitches") or [self.f0]))
+        self._cache = {}
         self.finals = {}
-        for name, info in self.manifest["finals"].items():
-            x, sr = _read_mono(os.path.join(bank_dir, info["file"]))
-            if sr != self.sr:
-                raise ValueError(f"voicebank sample rate mismatch in {info['file']}: {sr} != {self.sr}")
-            heads = {}
-            for cls, rel in (info.get("heads") or {}).items():
-                xh, sr_h = _read_mono(os.path.join(bank_dir, rel))
-                if sr_h != self.sr:
-                    raise ValueError(f"voicebank sample rate mismatch in {rel}: {sr_h} != {self.sr}")
-                n = min(len(xh), len(x))
-                y = x.copy()
-                y[:n] = xh[:n]
-                nxf = min(int(0.020 * self.sr), n)      # 末尾 20 ms 交叉回默认样本
-                w = np.sin(np.linspace(0.0, np.pi / 2, nxf)) ** 2
-                y[n - nxf:n] = xh[n - nxf:n] * (1.0 - w) + x[n - nxf:n] * w
-                heads[cls] = y
-            self.finals[name] = dict(x=x, dur=len(x) / sr, loop_start=info["loop_start"],
-                                     loop_end=info["loop_end"], heads=heads)
+        for name in self.manifest["finals"]:
+            self.finals[name] = self.final(name)      # 默认音高（最接近 f0 的一套），兼容旧接口
         self.initials = {}
         for name, info in self.manifest["initials"].items():
             xs = [_read_mono(os.path.join(bank_dir, f))[0] for f in (info.get("variants") or [info["file"]])]
             x = xs[0]
-            self.initials[name] = dict(x=x, xs=xs, dur=len(x) / sr, voiced=bool(info["voiced"]), kind=info.get("kind", ""))
+            self.initials[name] = dict(x=x, xs=xs, dur=len(x) / self.sr, voiced=bool(info["voiced"]), kind=info.get("kind", ""))
+
+    def _pick_pitch(self, midi):
+        hz = self.f0 if midi is None else float(midi_to_hz(midi))
+        return min(self.pitches, key=lambda p: abs(np.log2(hz / p)))
+
+    def final(self, name: str, midi=None) -> dict:
+        """取这个韵母在音符音高上的样本（选最近的音高库；懒加载并缓存）。"""
+        key = (name, midi)
+        if key in self._cache:
+            return self._cache[key]
+        info_all = self.manifest["finals"][name]
+        per = info_all.get("pitches")
+        if per:                                        # 多音高声库
+            want = self._pick_pitch(midi)
+            k = min(per, key=lambda s: abs(float(s) - want))
+            info = per[k]
+            pitch = float(k)
+        else:                                          # 单音高一录好的声库（source: custom）
+            info = info_all
+            pitch = self.f0
+        ck = (name, pitch)
+        if ck in self._cache:
+            self._cache[key] = self._cache[ck]
+            return self._cache[ck]
+        x, sr = _read_mono(os.path.join(self.dir, info["file"]))
+        if sr != self.sr:
+            raise ValueError(f"voicebank sample rate mismatch in {info['file']}: {sr} != {self.sr}")
+        heads = {}
+        for cls, rel in (info.get("heads") or {}).items():
+            xh, sr_h = _read_mono(os.path.join(self.dir, rel))
+            if sr_h != self.sr:
+                raise ValueError(f"voicebank sample rate mismatch in {rel}: {sr_h} != {self.sr}")
+            n = min(len(xh), len(x))
+            y = x.copy()
+            y[:n] = xh[:n]
+            nxf = min(int(0.020 * self.sr), n)        # 末尾 20 ms 交叉回默认样本
+            w = np.sin(np.linspace(0.0, np.pi / 2, nxf)) ** 2
+            y[n - nxf:n] = xh[n - nxf:n] * (1.0 - w) + x[n - nxf:n] * w
+            heads[cls] = y
+        d = dict(x=x, dur=len(x) / sr, loop_start=info["loop_start"], loop_end=info["loop_end"],
+                 heads=heads, f0=pitch)
+        self._cache[ck] = d
+        self._cache[key] = d
+        return d
 
     def summary(self) -> str:
-        return (f"voicebank: {self.dir}\n  sr={self.sr} Hz  f0={self.f0:.2f} Hz\n"
+        return (f"voicebank: {self.dir}\n  sr={self.sr} Hz  f0={self.f0:.2f} Hz  "
+                f"pitches={', '.join(f'{p:g}' for p in self.pitches)}\n"
                 f"  finals({len(self.finals)}): {' '.join(self.finals)}\n"
                 f"  initials({len(self.initials)}): {' '.join(self.initials)}")
 

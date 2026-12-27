@@ -38,7 +38,8 @@ python -m anlingvox render 乐谱.txt -o out/x.wav [-a 伴奏.wav] [选项]   # 
 - 声母提前到拍点之前、元音正好落在拍点上（`--no-lead` 关）；
 - 乐句力度弧线、音高越高略响、长音自然渐弱、颤音延迟进入/渐强/速率微摆并带音量起伏（`--no-humanize` 关）；
 - 休止后的乐句起点前有一小口吸气声（`--no-phrase-breath` 关，`--breath-level-db` 调电平）；
-- 声库里元音带 5 个共振峰（含 ~4.8 kHz 的 F5），ie / ian / üe / üan 用 ê [ɛ] 而不是 [ɤ]，声门源倾斜 1/k^1.75，气声噪声随声门开合调制；
+- 声库里元音带 5 个共振峰（含 ~4.8 kHz 的 F5），ie / ian / üe / üan 用 ê [ɛ] 而不是 [ɤ]，zhi/chi/shi/ri 用舌尖后元音 [ʅ]，
+  声门源倾斜 1/k^1.75，气声噪声随声门开合调制，5 个音高各一套样本；
 - 协同发音：元音开头按前一个音（声母部位 / 上一个韵母的收尾）做 30 ms 的共振峰过渡（`--no-coart` 关）。
 
 ## 目录结构
@@ -90,7 +91,9 @@ R/1
 - **37 个韵母**：`a o e i u v er ii ai ei ao ou an en ang eng ong ia ie iao iu ian in iang ing iong ua uo uai ui uan un uang ueng ve van vn`
   （`v` = ü，`ii` = 舌尖元音）。复韵母用一组元音目标按时间滑动（时变级联共振峰），带入声门脉冲源 + 气声，整段合成一个采样；每个采样带一个稳态循环区（整数个周期，循环无缝）。
 - **21 个声母**：`b p m f d t n l g k h j q x zh ch sh r z c s`。塞音/塞擦音/擦音用带通噪声 + 爆破/送气包络区分不送气/送气；`m n l r` 是浊辅音，用共振峰合成。每个清声母有 3 个噪声变体（`initials/<声母>_1/_2.wav`），渲染时随机选一个并做 ±6% 时间伸缩，避免每个字都是同一段噪声。
-- 所有采样按同一个基频合成（默认 G4 = 392 Hz），`manifest.json` 记录 `f0 / dur / loop_start / loop_end / voiced`。
+- 所有韵母在 5 个音高上各合成一套（默认 196 / 265 / 359 / 486 / 659 Hz，约隔 5 个半音，覆盖 G3–E5），
+  渲染时按音符音高取最近的样本（PSOLA 最多变调 2.6 个半音）；`manifest.json` 的 `pitches` 和
+  `finals[name]["pitches"]` 记录每套的 `file / dur / loop_start / loop_end / heads`，声母 `initials` 仍是单套（392 Hz 合成）。
 - 元音里的**气声**（呼吸噪声层）：白噪声经同一套共振峰后，再做 4 阶 3.5 kHz 低通整形（让气声集中在元音音色附近、高频滚降），电平由 `--breath-db` 控制（默认 −36 dB 相对发出声；−50 几乎无气声，−30 更沙哑）。
 - **换成自己的录音**：只要 wav 和 manifest 结构一致（`finals/<韵母>.wav`、`initials/<声母>.wav`），改 `manifest.json` 里对应的 `f0` / 循环区间即可，合成器只读 manifest；并在 manifest 里写 `"source": "custom"`，防止内置声库的参数签名检查把它当成旧版内置声库自动重建。
 - **参数签名**：内置声库的 manifest 记有生成参数签名（`signature`），合成器参数更新后旧声库会被自动识别并重建。
@@ -130,7 +133,7 @@ python -m anlingvox render 乐谱.txt -o out/x.wav [选项]
 
 - 内置声库是共振峰合成的「电子歌姬」音色（预期如此）；想更真实就替换成真人录音采样。
 - 180 BPM 下 0.5 拍 = 167 ms，带声母的音节韵母只剩 ~80 ms，会比较赶；这是原曲速度决定的。
-- PSOLA 建议变调比 0.5×–2×（本曲 G3–E5 相对 392 Hz 声库是 0.5×–1.68×）。
+- 多音高声库让 PSOLA 的变调比控制在 ±2.6 个半音以内（音域超出 G3–E5 很远时会重新变大）。
 - v1 只支持中文拼音歌词（日文假名以后可以照 `pinyin.py` 的方式加表）。
 
 ## 许可与版本管理
