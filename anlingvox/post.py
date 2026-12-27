@@ -37,10 +37,10 @@ def post_chain(mono: np.ndarray, sr: int = SR, p: PostParams | None = None) -> n
 
     # 2) EQ
     if p.eq:
-        x = filt(x, *biquad("lowshelf", sr, 200.0, 0.707, 2.0))
-        x = filt(x, *biquad("peak", sr, 400.0, 1.0, -2.0))
+        x = filt(x, *biquad("peak", sr, 400.0, 1.0, -2.5))
         x = filt(x, *biquad("peak", sr, 3200.0, 1.2, 3.0))
-        x = filt(x, *biquad("highshelf", sr, 9000.0, 0.707, 4.0))
+        x = filt(x, *biquad("peak", sr, 4800.0, 1.0, 4.0))
+        x = filt(x, *biquad("highshelf", sr, 9000.0, 0.707, 5.0))
 
     # 3) 共振峰偏移（角色化）
     if abs(p.formant_shift - 1.0) > 1e-4:

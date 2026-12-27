@@ -168,7 +168,7 @@ def _seed(name: str) -> int:
     return zlib.crc32(name.encode("utf-8")) & 0x7FFFFFFF
 
 
-GLOTTAL_TILT = 1.75   # 声门源谐波幅度 1/k^p（p=2 是 -12 dB/oct；调小一点更亮、更像真唱的高频谐波）
+GLOTTAL_TILT = 1.45   # 声门源谐波幅度 1/k^p（p=2 是 -12 dB/oct；调小一点更亮、更像真唱的高频谐波）
 
 
 def _glottal_source(n: int, f0: float, sr: int = SR) -> np.ndarray:
