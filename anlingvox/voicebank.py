@@ -33,7 +33,7 @@ VOWEL_TARGETS = {
     "i":  dict(f=[300, 2450, 3200, 4000, 5100], bw=[55, 110, 180, 230, 360], amp=0.95),
     "u":  dict(f=[340, 760, 2600, 3700, 4800],  bw=[65, 95, 160, 220, 340],  amp=0.95),
     "v":  dict(f=[300, 2050, 2550, 3800, 5000], bw=[55, 105, 165, 230, 350], amp=0.95),  # ü [y]
-    "ee": dict(f=[600, 1750, 2700, 3900, 4800], bw=[85, 120, 170, 230, 340], amp=0.98),  # ê [ɛ]：ie / ian / üe / üan 的元音
+    "ee": dict(f=[800, 2000, 3000, 3900, 4800], bw=[140, 150, 220, 250, 340], amp=1.00),  # ê [ɛ]（按参考原唱长音反演：更开口；F1 带宽放宽）
     "er": dict(f=[520, 1400, 1900, 3600, 4700], bw=[85, 120, 170, 230, 330], amp=1.00),
     "ii": dict(f=[380, 1450, 2750, 3850, 4900], bw=[80, 120, 170, 230, 340], amp=0.95),  # 舌尖前元音 [ɿ]：zi ci si
     "iir": dict(f=[390, 1400, 2200, 3300, 4600], bw=[80, 120, 180, 240, 350], amp=0.95),  # 舌尖后元音 [ʅ]：zhi chi shi ri（卷舌，F3 更低）
@@ -181,13 +181,39 @@ def _seed(name: str) -> int:
 GLOTTAL_TILT = 1.45   # 声门源谐波幅度 1/k^p（p=2 是 -12 dB/oct；调小一点更亮、更像真唱的高频谐波）
 
 
+GLOTTAL_OQ = 0.65     # 声门开放相（open quotient）
+GLOTTAL_SQ = 2.0      # 速度商（开相 / 闭相 时长比）
+
+
+def _rosenberg_phases(kmax: int):
+    """Rosenberg 声门流速脉冲（开相+闭相）的谐波相位，给声门源一点真实的相位色散。
+
+    全部同相位的余弦叠加是“对称三角脉冲”，波形尖、听起来更“嗡嗡”；
+    真人声门脉冲是不对称的（开得快、关得慢），谐波之间有固定相位差 —— 只取相位、不用它的幅度，
+    幅度仍按 1/k^GLOTTAL_TILT 控制。
+    """
+    n = 2048
+    p = np.arange(n) / n
+    oq = GLOTTAL_OQ
+    tp = oq * (GLOTTAL_SQ / (1.0 + GLOTTAL_SQ))     # 开相（flow 上升）时长
+    u = np.zeros(n)
+    m1 = p < tp
+    u[m1] = 0.5 * (1.0 - np.cos(np.pi * p[m1] / tp))
+    m2 = (p >= tp) & (p < oq)
+    u[m2] = np.cos(np.pi * (p[m2] - tp) / (2.0 * (oq - tp)))
+    C = np.fft.rfft(u)
+    kmax = max(1, min(kmax, len(C) - 1))
+    return np.angle(C[1:kmax + 1])
+
+
 def _glottal_source(n: int, f0: float, sr: int = SR) -> np.ndarray:
-    """声门脉冲源：谐波幅度 1/k^GLOTTAL_TILT，同相位叠加。"""
+    """声门脉冲源：谐波幅度 1/k^GLOTTAL_TILT，相位取自 Rosenberg 声门脉冲。"""
     t = np.arange(n) / sr
     kmax = max(1, int(0.45 * sr / f0))
+    ph = _rosenberg_phases(kmax)
     y = np.zeros(n)
     for k in range(1, kmax + 1):
-        y += (1.0 / (k ** GLOTTAL_TILT)) * np.cos(2.0 * np.pi * k * f0 * t)
+        y += (1.0 / (k ** GLOTTAL_TILT)) * np.cos(2.0 * np.pi * k * f0 * t + ph[k - 1])
     y -= y.mean()
     return y
 
@@ -442,7 +468,7 @@ def spec_signature(f0: float = DEFAULT_F0, breath_db: float = BREATH_NOISE_DB) -
     """声库生成参数的签名：合成器改了音色/声母参数后，旧的内置声库能自动发现并重建。"""
     key = repr((FINAL_PARTS, INITIAL_SPECS, VOWEL_TARGETS, float(breath_db), float(f0), INITIAL_VARIANTS,
                 COART_TARGETS, COART_END_CLASS, COART_INITIAL_CLASS, COART_HEAD_S, COART_TAU,
-                GLOTTAL_TILT, VOICE_PITCHES))
+                GLOTTAL_TILT, GLOTTAL_OQ, GLOTTAL_SQ, VOICE_PITCHES))
     return f"{zlib.crc32(key.encode('utf-8')):08x}"
 
 

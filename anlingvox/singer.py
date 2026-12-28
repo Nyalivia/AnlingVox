@@ -56,6 +56,8 @@ def _voice_curve(midi: float, dur: float, prev_midi, p: SingParams, rng):
     dphase = rng.uniform(0.0, 2.0 * np.pi)
     rphase = rng.uniform(0.0, 2.0 * np.pi)
     scoop = p.scoop_semi * 100.0 if prev_midi is None else 0.0
+    w1, w2 = rng.uniform(0.3, 0.8), rng.uniform(0.9, 1.7)      # 两个缓慢的音量起伏频率（Hz）
+    wph1, wph2 = rng.uniform(0.0, 2.0 * np.pi), rng.uniform(0.0, 2.0 * np.pi)
 
     def f0(t):
         t = np.asarray(t, dtype=float)
@@ -80,6 +82,8 @@ def _voice_curve(midi: float, dur: float, prev_midi, p: SingParams, rng):
                 g = g * (1.0 + 0.040 * ramp * np.sin(2.0 * np.pi * rate * (t - delay) + vphase + 0.9))
             tail = np.clip((t - 0.55 * dur) / max(1e-3, 0.45 * dur), 0.0, 1.0)
             g = g * (1.0 - 0.10 * tail)
+            g = g * (1.0 + 0.025 * np.sin(2.0 * np.pi * w1 * t + wph1)
+                     + 0.015 * np.sin(2.0 * np.pi * w2 * t + wph2))     # 缓慢的音量微起伏（±0.3 dB）
         return g
 
     return f0, amp
