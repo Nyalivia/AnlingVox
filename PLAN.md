@@ -219,6 +219,12 @@ python -m anlingvox render scores/demo.txt -o out/demo.wav \
 - 混音：218.67 s 立体声，峰值 −1.0 dBFS，RMS −9.4 dBFS（原混音 −6.8 dBFS）；三等分频段能量与原混音相差 ≤ 1.2 dB。
 - 全流程（声库已生成后）约 5 秒。
 
+### v0.6.2 协议改回 MIT（2026-12-28）
+
+- 按用户要求把 `LICENSE` 改回 MIT（恢复 v0.6.0 的原文，`Copyright (c) 2026 Nyalivia`），README 的许可段落同步改回。
+- 仓库只有作者一个版权人，v0.6.1 之后没有合并过外部贡献，所以可以自由改回。
+  注意：已经拿到 v0.6.1（MITNC-1.1）副本的人，那一份仍按 MITNC-1.1；v0.6.0 及以前本来就是 MIT。
+
 ### v0.6.1 换协议：MIT → MIT + No Capture License（MITNC-1.1，同日）
 
 - 按用户要求，用 [the-shop/mitnc](https://github.com/the-shop/mitnc) 的 `MITNC-1.1` 全文替换 `LICENSE`（版权行改为 `Copyright (c) 2026 Nyalivia`）。

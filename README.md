@@ -60,7 +60,7 @@ AnlingVox/
 │   └── midi_to_score.py   # 主旋律 MIDI + 歌词拼音 → 乐谱文本
 ├── scores/
 │   └── xiaoxingxing.txt   # 示例乐谱：公有领域旋律《小星星》（42 音符，la 演唱）
-├── LICENSE            # MIT + No Capture License (MITNC-1.1，source-available，非 OSI 开源)
+├── LICENSE            # MIT
 ├── PLAN.md            # 项目计划与实现记录（含开发期验证数据）
 ├── requirements.txt
 ├── voicebank/         # build-voicebank 的输出（不入库，可随时重建）
@@ -138,8 +138,6 @@ python -m anlingvox render 乐谱.txt -o out/x.wav [选项]
 
 ## 许可与版本管理
 
-- 代码以 **MIT + No Capture License（MITNC-1.1）** 发布（见 `LICENSE`，SPDX: `LicenseRef-MITNC-1.1`）。
-  它等价于 MIT（可自由使用、修改、分发、商用），但对「训练了公开数据、又对公众做不对称研究限制或 VIP 分级」的 AI 实验室（Excluded Party）不授予任何权利；
-  `NC` = No Capture，**不是** NonCommercial。注意：这是 source-available 许可，不是 OSI 开源许可（GitHub 会显示 Other）。
-  v0.6.0 及以前发布的版本仍是 MIT。- 仓库只入库源码 / 公有领域示例乐谱 / 工具 / 文档；`voicebank/`、`out/`、`*.wav`、第三方歌曲的乐谱与歌词、任何密钥都在 `.gitignore` 里。
+- 代码以 **MIT** 许可发布（见 `LICENSE`）。
+- 仓库只入库源码 / 公有领域示例乐谱 / 工具 / 文档；`voicebank/`、`out/`、`*.wav`、第三方歌曲的乐谱与歌词、任何密钥都在 `.gitignore` 里。
 - 提交按模块拆分（dsp → pinyin → voicebank → psola → midi/score → singer → post → cli → tools/demo → docs）。
